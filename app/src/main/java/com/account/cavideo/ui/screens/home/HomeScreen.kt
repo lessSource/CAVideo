@@ -64,18 +64,15 @@ fun HomeScreen(
         com.account.cavideo.data.model.HomeDataSourceMode.NONE -> "未配置数据源"
     }
 
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp
     // 首页列数由「首页数据源」里的手动设置决定，未设置时按规则默认值（whats 开头 1 列，其余 2 列）
     val columns = settings.homeColumnsFor(rules).coerceAtLeast(1)
 
-    Column(
-        modifier = Modifier
+    Column(modifier = Modifier
             .fillMaxSize()
             .pageRootBackground()
             .statusBarsPadding(),
     ) {
-        Row(
-            modifier = Modifier
+        Row(modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,

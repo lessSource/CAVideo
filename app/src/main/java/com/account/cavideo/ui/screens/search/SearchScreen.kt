@@ -485,8 +485,7 @@ private fun SearchScopeChip(
     onClick: () -> Unit,
     badge: String? = null,
 ) {
-    Row(
-        modifier = Modifier
+    Row(modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
             .border(

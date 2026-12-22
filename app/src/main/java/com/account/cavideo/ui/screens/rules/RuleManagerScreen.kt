@@ -2,6 +2,7 @@ package com.account.cavideo.ui.screens.rules
 
 import com.account.cavideo.ui.components.BouncyOverscrollBox
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -493,7 +494,7 @@ fun RuleManagerScreen(
                 showImportChoice = false
                 if (viewModel.startPcUpload()) showPcUpload = true
                 // Android 17 起访问局域网需要本地网络权限，打开时向用户申请
-                if (!viewModel.hasLocalNetworkPermission()) {
+                if (!viewModel.hasLocalNetworkPermission() && Build.VERSION.SDK_INT >= 37) {
                     localNetworkPermissionLauncher.launch(android.Manifest.permission.ACCESS_LOCAL_NETWORK)
                 }
             },
