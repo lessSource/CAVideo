@@ -224,7 +224,7 @@ fun CacheCleanScreen(
                         tint = AccentCyan,
                         title = "WebView 网页缓存",
                         detail = formatBytes(stats.webBytes),
-                        subtitle = "内嵌网页播放和嗅探产生的页面缓存",
+                        subtitle = "内嵌网页播放产生的页面缓存",
                         checked = webSelected,
                         onCheckedChange = { webSelected = it },
                     )

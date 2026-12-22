@@ -90,22 +90,6 @@ class PlayerPlaybackLogicTest {
     }
 
     @Test
-    fun resolveUrlForNativeFallsBackToSniffedDirectUrlWhenPlayUrlIsWebpage() {
-        val page = "https://site.example.com/play/12345.html"
-        val sniffed = "https://cdn.example.com/sniffed/video.m3u8"
-
-        assertEquals(
-            sniffed,
-            PlayerPlaybackLogic.resolveUrlForMode(
-                mode = PlaybackMode.NATIVE,
-                playUrl = page,
-                pageUrl = page,
-                sniffedDirectUrl = sniffed,
-            ),
-        )
-    }
-
-    @Test
     fun statusTextFormatsCleanlyWithoutDuplicateSeparators() {
         val text = PlayerPlaybackLogic.buildStatusText(
             episodeName = "第3集",
@@ -220,12 +204,11 @@ class PlayerPlaybackLogicTest {
         assertTrue(script.contains("100vw"))
         assertTrue(script.contains("100vh"))
         assertTrue(script.contains("position: fixed") || script.contains("position:fixed"))
-        assertTrue(script.contains("stylesheet"))
-        assertTrue(script.contains("purgeNoise") || script.contains("script"))
+        assertTrue(script.contains("pruneToTarget"))
+        assertTrue(script.contains("iframe"))
         assertTrue(script.contains("纯净"))
         assertTrue(script.contains("MutationObserver"))
         assertTrue(script.contains("__caPlayerPureMode"))
-        assertTrue(script.contains("playsinline"))
         assertTrue(script.contains("object-fit"))
     }
 
@@ -341,8 +324,8 @@ class PlayerPlaybackLogicTest {
         assertTrue(asset.contains("__caShieldInstalled"))
         assertTrue(asset.contains("_blank"))
         assertTrue(asset.contains("ensureObserverAndScrubber()"))
-        assertTrue(asset.contains("isFixedOrOverlayAd"))
-        assertTrue(asset.contains("isClickHijackOverlay"))
+        assertTrue(asset.contains("pruneToTarget"))
+        assertTrue(asset.contains("installLocationLock"))
         assertTrue(asset.contains("__caPlayerAdScrubTimer"))
         assertTrue(asset.contains("clearInterval(window.__caPlayerAdScrubTimer)"))
         assertTrue(asset.contains("api.applyShield"))

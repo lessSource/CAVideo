@@ -30,7 +30,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,7 +52,6 @@ import com.account.cavideo.ui.player.components.PlayerModeAndActionToolbar
 import com.account.cavideo.ui.player.components.PlayerSourceAndEpisodeCard
 import com.account.cavideo.ui.player.components.PlayerVideoInfoSection
 import com.account.cavideo.ui.player.components.ResolvingPlayerPageBadge
-import com.account.cavideo.ui.player.components.SniffedMediaBanner
 import com.account.cavideo.ui.player.components.WebModeViewportOverlay
 import com.account.cavideo.ui.player.logic.PlaybackMode
 import com.account.cavideo.ui.player.logic.PlayerPlaybackLogic
@@ -99,8 +97,6 @@ fun PlayerScreen(
     }
 
     val activeEpisodeName = req.episodeName.ifBlank { "正片" }
-    val sniffedUrls = remember(req.playUrl, req.pageUrl) { mutableStateListOf<String>() }
-
     var playbackMode by remember(req.playUrl, settings.preferredPlayerMode) {
         mutableStateOf(PlayerPlaybackLogic.decideInitialMode(req.playUrl, settings.preferredPlayerMode))
     }
@@ -117,13 +113,12 @@ fun PlayerScreen(
     var activeWebView by remember { mutableStateOf<WebView?>(null) }
     var activeGsyPlayer by remember { mutableStateOf<CAVideoGsyPlayer?>(null) }
 
-    val effectiveUrl = remember(playbackMode, req.playUrl, req.pageUrl, req.videoItem.url, sniffedUrls.firstOrNull()) {
+    val effectiveUrl = remember(playbackMode, req.playUrl, req.pageUrl, req.videoItem.url) {
         PlayerPlaybackLogic.resolveUrlForMode(
             mode = playbackMode,
             playUrl = req.playUrl,
             pageUrl = req.pageUrl,
             fallbackVideoUrl = req.videoItem.url,
-            sniffedDirectUrl = sniffedUrls.firstOrNull(),
         )
     }
 
@@ -155,8 +150,8 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(isLandscape, showLandscapeOverlay) {
-        if (isLandscape && showLandscapeOverlay) {
+    LaunchedEffect(showLandscapeOverlay, playbackMode) {
+        if (playbackMode != PlaybackMode.NATIVE && showLandscapeOverlay) {
             delay(4000L)
             showLandscapeOverlay = false
         }
@@ -217,22 +212,6 @@ fun PlayerScreen(
             } else {
                 viewModel.showToast("当前播放尚未就绪，无法切入小窗")
             }
-        } else if (sniffedUrls.isNotEmpty()) {
-            val direct = sniffedUrls.first()
-            activeWebView?.let { wv ->
-                destroyWebViewSafely(wv)
-                activeWebView = null
-            }
-            viewModel.acquireNativePlayer(
-                url = direct,
-                userAgent = settings.customUserAgent,
-                speed = playbackSpeed,
-            )
-            playbackMode = PlaybackMode.NATIVE
-            isFullscreen = false
-            if (viewModel.enterMiniPlayer()) {
-                onEnterMiniPlayer()
-            }
         } else if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val entered = runCatching {
                 val params = PictureInPictureParams.Builder()
@@ -244,7 +223,7 @@ fun PlayerScreen(
                 viewModel.showToast("当前设备不支持网页模式系统画中画，请切换原生播放后使用小窗")
             }
         } else {
-            viewModel.showToast("网页模式需嗅探到直链或切换原生播放后使用小窗")
+            viewModel.showToast("当前设备不支持网页模式系统画中画，请切换原生播放后使用小窗")
         }
     }
 
@@ -381,19 +360,8 @@ fun PlayerScreen(
                             onExtractStatus = { _, detail ->
                                 if (detail.isNotBlank()) extractDetail = detail
                             },
-                            onSniffedMedia = { found ->
-                                if (found !in sniffedUrls) {
-                                    sniffedUrls.add(0, found)
-                                }
-                            },
                             modifier = Modifier.fillMaxSize(),
                         )
-                        if (sniffedUrls.isNotEmpty()) {
-                            SniffedMediaBanner(
-                                count = sniffedUrls.size,
-                                onSwitchNative = { playbackMode = PlaybackMode.NATIVE },
-                            )
-                        }
                     }
 
                     if (req.isResolvingPlayerPage) {

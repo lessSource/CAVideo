@@ -19,6 +19,7 @@
   var CONFIG = {
     // 常见播放器容器选择器（按优先级排列）；参考 CAFiction player.js 使用 .art-video-player
     playerContainerSelectors: [
+      '.dplayer-video-current',
       '.art-video-player',
       '.dplayer',
       '.xgplayer',
@@ -51,8 +52,6 @@
     // 播放器尚未出现时的重试时间点（毫秒），参考 CAFiction 的重试思路
     retryDelaysMs: [300, 800, 1500, 2600, 4000, 6000],
 
-    // 透明点击劫持遮罩判定：覆盖播放区域的比例阈值
-    overlayCoverRatio: 0.5
   };
   // ======================= 配置区结束 =======================
 
@@ -97,14 +96,6 @@
     var href = attr(el, 'href');
     var idCls = (el.id || '') + ' ' + classText(el);
     return CONFIG.adPattern.test(src) || CONFIG.adPattern.test(href) || CONFIG.adPattern.test(idCls);
-  }
-
-  function isKept(el) {
-    return !!el && (attr(el, 'data-ca-keep') === '1' || attr(el, 'data-ca-player-target') === '1');
-  }
-
-  function containsTarget(el) {
-    try { return !!(el.querySelector && el.querySelector('[data-ca-player-target="1"]')); } catch (_) { return false; }
   }
 
   // ------------------------------------------------------------------
@@ -174,8 +165,85 @@
         if (window.__caPlayerPureMode) { e.preventDefault(); e.stopPropagation(); }
       }, true);
     } catch (_) {}
+    installLocationLock(window);
+    lockChildFrames();
     return 'shield';
   };
+
+  function sameDocumentUrl(next, current) {
+    try {
+      var a = new URL(String(next || ''), current);
+      var b = new URL(String(current || ''));
+      return a.origin === b.origin && a.pathname === b.pathname && a.search === b.search;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function allowLocationChange(next, current) {
+    if (!window.__caPlayerPureMode) return true;
+    var s = String(next || '').trim();
+    if (!s || s === '#' || s.indexOf('#') === 0 || /^javascript:/i.test(s) || s === 'about:blank') return true;
+    return sameDocumentUrl(s, current);
+  }
+
+  function installLocationLock(win) {
+    if (!win || win.__caLocationLocked) return;
+    try { win.__caLocationLocked = true; } catch (_) { return; }
+    try {
+      var loc = win.location;
+      var rawAssign = loc.assign.bind(loc);
+      var rawReplace = loc.replace.bind(loc);
+      loc.assign = function (url) {
+        if (allowLocationChange(url, loc.href)) return rawAssign(url);
+      };
+      loc.replace = function (url) {
+        if (allowLocationChange(url, loc.href)) return rawReplace(url);
+      };
+    } catch (_) {}
+    try {
+      var desc = Object.getOwnPropertyDescriptor(win.Location.prototype, 'href');
+      if (desc && desc.set && desc.configurable !== false) {
+        Object.defineProperty(win.Location.prototype, 'href', {
+          configurable: true,
+          enumerable: desc.enumerable,
+          get: function () { return desc.get.call(this); },
+          set: function (v) {
+            if (allowLocationChange(v, desc.get.call(this))) desc.set.call(this, v);
+          }
+        });
+      }
+    } catch (_) {}
+    try {
+      if (win.navigation && !win.__caNavApiLocked) {
+        win.__caNavApiLocked = true;
+        win.navigation.addEventListener('navigate', function (e) {
+          if (!window.__caPlayerPureMode || !e.cancelable) return;
+          var url = e.destination && e.destination.url;
+          if (!allowLocationChange(url, win.location.href)) e.preventDefault();
+        });
+      }
+    } catch (_) {}
+  }
+
+  function lockChildFrames() {
+    var frames = document.querySelectorAll('iframe');
+    for (var i = 0; i < frames.length; i++) {
+      try {
+        var w = frames[i].contentWindow;
+        var d = frames[i].contentDocument;
+        if (!w || !d) continue;
+        installLocationLock(w);
+        if (!d.__caClickShield) {
+          d.__caClickShield = true;
+          var types = ['click', 'auxclick', 'touchend'];
+          for (var t = 0; t < types.length; t++) {
+            d.addEventListener(types[t], guardNavigationEvent, true);
+          }
+        }
+      } catch (_) {}
+    }
+  }
 
   // ------------------------------------------------------------------
   // 2. 定位播放器
@@ -208,12 +276,12 @@
       if (fScore > bestIframeScore) { bestIframeScore = fScore; bestIframe = el; }
     }
 
-    // 若 <video> 本身很小且存在更大的播放器 iframe，优先 iframe
-    if (bestVideo && bestVideoScore > 0 && !(bestIframe && areaOf(bestIframe) > areaOf(bestVideo) * 2)) {
-      return { el: bestVideo, kind: 'video', desc: '纯净 <video> 全屏' };
-    }
+    // 播放器在 iframe 里时，保留这个 iframe，不拆里面的 video（blob / m3u8 都由原网页自己播）
     if (bestIframe) {
-      return { el: bestIframe, kind: 'iframe', desc: '纯净 <iframe> 全屏' };
+      return { el: bestIframe, kind: 'iframe', desc: '保留播放 iframe' };
+    }
+    if (bestVideo && bestVideoScore > 0) {
+      return { el: bestVideo, kind: 'video', desc: '保留页面 video' };
     }
 
     // 2.3 常见播放器容器（容器内部包含 video / iframe）
@@ -247,113 +315,48 @@
   // ------------------------------------------------------------------
   // 3. 去广告 / 清理透明点击劫持遮罩
   // ------------------------------------------------------------------
-  function isFixedOrOverlayAd(node) {
-    if (!node || isKept(node) || containsTarget(node)) return false;
-    try {
-      var cs = window.getComputedStyle(node);
-      if (!cs) return false;
-      var pos = cs.position;
-      var z = parseInt(cs.zIndex || '0', 10) || 0;
-      if ((pos === 'fixed' || pos === 'sticky') && z >= 10) return true;
-      if (pos === 'absolute' && z >= 999) return true;
-    } catch (_) {}
-    return false;
-  }
-
-  /** 判断元素是否为盖在播放器上方的透明 / 半透明点击劫持层 */
-  function isClickHijackOverlay(node, target) {
-    if (!node || node === target || isKept(node) || containsTarget(node)) return false;
-    if (target && target.contains && target.contains(node)) return false;
-    var t = tagOf(node);
-    if (t === 'script' || t === 'style' || t === 'link' || t === 'html' || t === 'body' || t === 'head') return false;
-    try {
-      var cs = window.getComputedStyle(node);
-      if (!cs || cs.display === 'none' || cs.visibility === 'hidden') return false;
-      if (cs.position !== 'fixed' && cs.position !== 'absolute' && cs.position !== 'sticky') return false;
-      var r = rectOf(node);
-      if (r.width <= 0 || r.height <= 0) return false;
-      var vw = window.innerWidth || document.documentElement.clientWidth || 1;
-      var vh = window.innerHeight || document.documentElement.clientHeight || 1;
-      var coverW = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
-      var coverH = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
-      var ratio = (coverW * coverH) / (vw * vh);
-      if (ratio < CONFIG.overlayCoverRatio) return false;
-      var opacity = parseFloat(cs.opacity || '1');
-      var bg = cs.backgroundColor || '';
-      var transparentBg = bg === 'transparent' || /rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*0(\.0+)?\s*\)/.test(bg);
-      var hasMedia = !!(node.querySelector && node.querySelector('video, iframe'));
-      if (hasMedia) return false;
-      // 大面积覆盖 + （透明 / 半透明 / 本身是链接）=> 视为点击劫持层
-      return opacity < 0.95 || transparentBg || t === 'a' || !!findAnchor(node);
-    } catch (_) {
-      return false;
-    }
-  }
-
   function removeNode(node) {
     try { node.parentNode && node.parentNode.removeChild(node); } catch (_) {}
   }
 
-  function hideNode(node) {
-    try {
-      node.style.setProperty('display', 'none', 'important');
-      node.style.setProperty('visibility', 'hidden', 'important');
-      node.style.setProperty('pointer-events', 'none', 'important');
-    } catch (_) {}
-  }
+  function pruneToTarget(targetEl) {
+    if (!targetEl || !document.documentElement) return;
+    var keep = [];
+    function mark(el) {
+      if (el && keep.indexOf(el) < 0) keep.push(el);
+    }
+    mark(document.documentElement);
+    mark(document.head);
+    mark(document.body);
+    var cur = targetEl;
+    while (cur) {
+      mark(cur);
+      cur = cur.parentElement;
+    }
+    var kids = targetEl.querySelectorAll('*');
+    for (var i = 0; i < kids.length; i++) mark(kids[i]);
+    var style = document.getElementById(STYLE_ID);
+    mark(style);
 
-  function purgeNoise(targetEl) {
-    var i, node;
-    var links = Array.prototype.slice.call(document.querySelectorAll('link[rel="stylesheet"], link[as="style"]'));
-    for (i = 0; i < links.length; i++) removeNode(links[i]);
-    var styles = Array.prototype.slice.call(document.querySelectorAll('style'));
-    for (i = 0; i < styles.length; i++) { if (styles[i].id !== STYLE_ID) removeNode(styles[i]); }
-    var scripts = Array.prototype.slice.call(document.querySelectorAll('script'));
-    for (i = 0; i < scripts.length; i++) {
-      var src = attr(scripts[i], 'src');
-      if ((src && CONFIG.adPattern.test(src)) || !targetEl.contains(scripts[i])) removeNode(scripts[i]);
+    var nodes = Array.prototype.slice.call(document.querySelectorAll('html *'));
+    for (var n = nodes.length - 1; n >= 0; n--) {
+      var node = nodes[n];
+      if (keep.indexOf(node) >= 0 || node.id === STYLE_ID) continue;
+      removeNode(node);
     }
-    // 关闭 meta refresh 跳转
-    var metas = Array.prototype.slice.call(document.querySelectorAll('meta[http-equiv]'));
-    for (i = 0; i < metas.length; i++) {
-      if (/refresh/i.test(attr(metas[i], 'http-equiv'))) removeNode(metas[i]);
-    }
-    var all = Array.prototype.slice.call(document.body ? document.body.querySelectorAll('*') : []);
-    for (i = 0; i < all.length; i++) {
-      node = all[i];
-      if (node.id === STYLE_ID || isKept(node)) continue;
-      var t = tagOf(node);
-      if (t === 'ins' || isAdElement(node) || isFixedOrOverlayAd(node) || isClickHijackOverlay(node, targetEl)) {
-        removeNode(node);
-        continue;
-      }
-      hideNode(node);
-    }
+    lockChildFrames();
   }
 
   function scrubNewAds() {
     if (!window.__caPlayerPureMode) return;
     var target = null;
     try { target = document.querySelector('[data-ca-player-target="1"]'); } catch (_) {}
-    var nodes = document.querySelectorAll('iframe, ins, a, img, div, section, aside, span');
-    for (var i = 0; i < nodes.length; i++) {
-      var n = nodes[i];
-      if (isKept(n) || containsTarget(n)) continue;
-      if (target && target.contains && target.contains(n)) continue;
-      var t = tagOf(n);
-      if (t === 'ins' || isAdElement(n) || isFixedOrOverlayAd(n) || t === 'iframe' || isClickHijackOverlay(n, target)) {
-        removeNode(n);
-      } else {
-        hideNode(n);
-      }
-    }
-    // 保证目标播放器始终位于最上层并可交互
-    if (target) {
-      try {
-        target.style.setProperty('z-index', '2147483647', 'important');
-        target.style.setProperty('pointer-events', 'auto', 'important');
-      } catch (_) {}
-    }
+    if (!target) return;
+    pruneToTarget(target);
+    try {
+      target.style.setProperty('visibility', 'visible', 'important');
+      target.style.setProperty('pointer-events', 'auto', 'important');
+    } catch (_) {}
   }
 
   // ------------------------------------------------------------------
@@ -378,7 +381,7 @@
   function applyExtraction(target) {
     var el = target.el;
     markKeepTree(el);
-    purgeNoise(el);
+    pruneToTarget(el);
     var style = document.getElementById(STYLE_ID);
     if (!style) {
       style = document.createElement('style');
@@ -388,29 +391,21 @@
     style.setAttribute('data-ca-keep', '1');
     style.textContent =
       'html, body { margin: 0 !important; padding: 0 !important; width: 100% !important; height: 100% !important; overflow: hidden !important; background: #000 !important; }' +
-      'body *:not([data-ca-keep="1"]) { display: none !important; visibility: hidden !important; pointer-events: none !important; }' +
-      '[data-ca-player-target="1"] { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; margin: 0 !important; padding: 0 !important; border: 0 !important; z-index: 2147483647 !important; display: block !important; visibility: visible !important; pointer-events: auto !important; background: #000 !important; object-fit: contain !important; }' +
-      '[data-ca-player-target="1"] video, [data-ca-player-target="1"] iframe { width: 100% !important; height: 100% !important; border: 0 !important; background: #000 !important; object-fit: contain !important; }' +
-      'video[data-ca-player-target="1"] { object-fit: contain !important; background: #000 !important; }' +
-      'iframe[data-ca-player-target="1"] { border: 0 !important; background: #000 !important; }';
+      '[data-ca-keep="1"] { margin: 0 !important; padding: 0 !important; border: 0 !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; min-width: 0 !important; min-height: 0 !important; overflow: hidden !important; background: #000 !important; transform: none !important; box-sizing: border-box !important; }' +
+      '[data-ca-player-target="1"] { position: fixed !important; left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important; z-index: 2147483647 !important; display: block !important; visibility: visible !important; pointer-events: auto !important; background: #000 !important; }' +
+      'iframe[data-ca-player-target="1"] { border: 0 !important; background: #000 !important; }' +
+      'video[data-ca-player-target="1"] { object-fit: contain !important; background: #000 !important; }';
     try {
       el.style.setProperty('position', 'fixed', 'important');
-      el.style.setProperty('inset', '0', 'important');
-      el.style.setProperty('width', '100vw', 'important');
-      el.style.setProperty('height', '100vh', 'important');
-      el.style.setProperty('z-index', '2147483647', 'important');
+      el.style.setProperty('left', '0', 'important');
+      el.style.setProperty('top', '0', 'important');
+      el.style.setProperty('width', '100%', 'important');
+      el.style.setProperty('height', '100%', 'important');
+      el.style.setProperty('border', '0', 'important');
       el.style.setProperty('display', 'block', 'important');
       el.style.setProperty('visibility', 'visible', 'important');
-      el.style.setProperty('pointer-events', 'auto', 'important');
-      el.style.setProperty('border', '0', 'important');
       el.style.setProperty('background', '#000', 'important');
     } catch (_) {}
-    if (tagOf(el) === 'video') {
-      el.setAttribute('controls', 'controls');
-      el.setAttribute('playsinline', 'playsinline');
-      el.setAttribute('webkit-playsinline', 'true');
-      try { el.style.setProperty('object-fit', 'contain', 'important'); } catch (_) {}
-    }
     scrubNewAds();
     report('extracted', target.desc);
   }

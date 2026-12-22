@@ -90,7 +90,7 @@ fun PlayerSettingsScreen(
                             selected = selected,
                             title = mode.label,
                             subtitle = when (mode) {
-                                PreferredPlayerMode.AUTO -> "直链用原生播放器，网页地址用内嵌播放并嗅探"
+                                PreferredPlayerMode.AUTO -> "直链用原生播放器，网页地址用内嵌播放"
                                 PreferredPlayerMode.NATIVE -> "优先使用 Media3 原生播放器"
                                 PreferredPlayerMode.WEBVIEW -> "优先使用网页内嵌播放"
                             },

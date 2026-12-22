@@ -10,7 +10,7 @@ import java.net.URI
  * 播放页支持的播放方式：
  * - [NATIVE]：Media3 ExoPlayer 原生播放（直链 m3u8/mp4 等）
  * - [WEB_EXTRACT]：提取网页中的主播放标签（<video> / <iframe> / 播放器容器）纯净播放
- * - [WEB_FULL]：展示完整原始网页（同时保留直链嗅探）
+ * - [WEB_FULL]：展示完整原始网页
  */
 enum class PlaybackMode(val label: String, val shortLabel: String) {
     NATIVE("原生播放", "原生"),
@@ -48,7 +48,7 @@ object PlayerPlaybackLogic {
 
     /**
      * 根据目标播放模式挑选合适的地址：
-     * - 原生模式：优先直链 playUrl -> 嗅探到的直链 -> 原 playUrl / pageUrl
+     * - 原生模式：优先直链 playUrl -> 原 playUrl / pageUrl
      * - 网页模式（提取标签 / 完整网页）：优先原始播放页 pageUrl（非直链） -> 非直链 playUrl -> 影片原页 fallbackVideoUrl
      */
     fun resolveUrlForMode(
@@ -56,18 +56,14 @@ object PlayerPlaybackLogic {
         playUrl: String,
         pageUrl: String,
         fallbackVideoUrl: String = "",
-        sniffedDirectUrl: String? = null,
     ): String {
         val cleanPlay = playUrl.trim()
         val cleanPage = pageUrl.trim()
         val cleanFallback = fallbackVideoUrl.trim()
-        val cleanSniffed = sniffedDirectUrl?.trim().orEmpty()
-
         return when (mode) {
             PlaybackMode.NATIVE -> {
                 when {
                     cleanPlay.isNotBlank() && RuleMapper.isDirectMediaUrl(cleanPlay) -> cleanPlay
-                    cleanSniffed.isNotBlank() -> cleanSniffed
                     cleanPlay.isNotBlank() -> cleanPlay
                     cleanPage.isNotBlank() -> cleanPage
                     else -> cleanFallback
@@ -107,7 +103,7 @@ object PlayerPlaybackLogic {
                 val detail = extractDetail?.trim().orEmpty()
                 if (detail.isNotBlank()) detail else "网页标签提取"
             }
-            PlaybackMode.WEB_FULL -> "完整网页 + 嗅探"
+            PlaybackMode.WEB_FULL -> "完整网页"
         }
         parts.add(modePart)
         return parts.joinToString(" · ")

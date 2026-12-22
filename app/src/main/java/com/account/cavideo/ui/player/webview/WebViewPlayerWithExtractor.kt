@@ -23,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
-import com.account.cavideo.data.engine.RuleMapper
 import com.account.cavideo.ui.player.logic.PlayerPlaybackLogic
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -48,7 +47,6 @@ internal fun WebViewPlayerWithExtractor(
     reloadToken: Int,
     onWebViewBound: (WebView?) -> Unit,
     onExtractStatus: (String, String) -> Unit,
-    onSniffedMedia: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -206,10 +204,6 @@ internal fun WebViewPlayerWithExtractor(
                         request: WebResourceRequest?,
                     ): WebResourceResponse? {
                         val reqUrl = request?.url?.toString().orEmpty()
-                        if (RuleMapper.isDirectMediaUrl(reqUrl)) {
-                            post { onSniffedMedia(reqUrl) }
-                            return super.shouldInterceptRequest(view, request)
-                        }
                         if (PlayerPlaybackLogic.isBlockedAdRequest(reqUrl, requestedPageUrlRef.get())) {
                             return WebResourceResponse(
                                 PlayerPlaybackLogic.emptyResponseMimeTypeForUrl(reqUrl),

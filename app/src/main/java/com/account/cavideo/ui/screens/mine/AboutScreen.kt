@@ -119,7 +119,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 item {
                     AboutCard("核心特性", Icons.Rounded.Rule, AccentRose) {
                         FeatureLine("兼容 Vue WorkBench 规则解析", "支持 ParseTree、CSS 选择器、正则替换、值校验、位置映射和嵌套子树。")
-                        FeatureLine("双模播放", "Media3 ExoPlayer 原生播放，以及 WebView 页面播放与视频直链嗅探。")
+                        FeatureLine("双模播放", "Media3 ExoPlayer 原生播放，以及 WebView 页面播放。")
                         FeatureLine("全局与按页背景", "可为整个应用或发现、搜索、记录、详情、我的页面分别设置渐变或图片背景。")
                         FeatureLine("规则调试", "规则管理中可直接测试解析结果，并查看调试日志。")
                     }
