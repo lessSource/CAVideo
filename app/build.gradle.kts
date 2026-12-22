@@ -53,6 +53,8 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.ui)
+    implementation(libs.gsyvideoplayer.java)
+    implementation(libs.gsyvideoplayer.exo2)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)

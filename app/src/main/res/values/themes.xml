@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.CAVideo" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.CAVideo" parent="android:Theme.Material.Light.NoActionBar">
+        <!-- 冷启动窗口底色与浅色主题背景一致 -->
+        <item name="android:windowBackground">@color/cavideo_light_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
 </resources>

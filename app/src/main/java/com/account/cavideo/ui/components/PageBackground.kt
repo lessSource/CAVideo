@@ -12,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -20,6 +19,7 @@ import com.account.cavideo.data.model.BackgroundBlur
 import com.account.cavideo.data.model.BackgroundKind
 import com.account.cavideo.data.model.BackgroundPreset
 import com.account.cavideo.data.model.PageBackgroundConfig
+import com.account.cavideo.ui.theme.LocalDarkTheme
 import java.io.File
 
 val LocalPageBackgroundActive = compositionLocalOf { false }
@@ -40,7 +40,8 @@ fun PageBackgroundContainer(
     content: @Composable () -> Unit,
 ) {
     val active = config.isActive
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    // 用主题提供的深浅标记；background 在自定义背景开启时是透明的，不能用它的亮度判断
+    val dark = LocalDarkTheme.current
     val scheme = MaterialTheme.colorScheme
     val tuned = if (active) {
         scheme.copy(

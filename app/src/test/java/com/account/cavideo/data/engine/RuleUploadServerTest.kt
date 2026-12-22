@@ -4,8 +4,8 @@ import com.account.cavideo.data.engine.RuleUploadServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.net.HttpURLConnection
 import java.net.ServerSocket
+import java.net.HttpURLConnection
 import java.net.URL
 
 class RuleUploadServerTest {

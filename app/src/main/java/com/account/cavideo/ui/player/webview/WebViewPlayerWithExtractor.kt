@@ -1,0 +1,319 @@
+package com.account.cavideo.ui.player.webview
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.Message
+import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import com.account.cavideo.data.engine.RuleMapper
+import com.account.cavideo.ui.player.logic.PlayerPlaybackLogic
+import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+private class CAPlayerJsBridge(
+    private val onStatus: (String, String) -> Unit,
+) {
+    @JavascriptInterface
+    fun onExtractStatus(status: String?, detail: String?) {
+        onStatus(status.orEmpty(), detail.orEmpty())
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+@Composable
+internal fun WebViewPlayerWithExtractor(
+    url: String,
+    userAgent: String,
+    extractPlayerTag: Boolean,
+    reloadToken: Int,
+    onWebViewBound: (WebView?) -> Unit,
+    onExtractStatus: (String, String) -> Unit,
+    onSniffedMedia: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var lastLoadedUrl by remember { mutableStateOf("") }
+    var lastReloadToken by remember { mutableIntStateOf(reloadToken) }
+    val extractFlagRef = remember { AtomicBoolean(extractPlayerTag) }
+    // 导航锁基准：App 主动 loadUrl 的播放页地址（只在 App 主动加载时更新，不被页面内部跳转改写）
+    val requestedPageUrlRef = remember { AtomicReference(url) }
+    // 当前播放页是否已加载完成；完成后主框架的任何非同页跳转都会被锁死
+    val pageSettledRef = remember { AtomicBoolean(false) }
+    // 加载完成前允许的首次落地重定向计数
+    val initialRedirectCountRef = remember { AtomicInteger(0) }
+    // assets/player.js 内容缓存
+    val playerJsRef = remember { AtomicReference("") }
+
+    var wasPureExtracted by remember { mutableStateOf(extractPlayerTag) }
+
+    LaunchedEffect(extractPlayerTag, webViewRef) {
+        extractFlagRef.set(extractPlayerTag)
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (extractPlayerTag) {
+            wasPureExtracted = true
+            injectPlayerJs(wv, playerJsRef.get())
+            wv.evaluateJavascript(PlayerPlaybackLogic.buildAntiPopupShieldScript(), null)
+            wv.evaluateJavascript(PlayerPlaybackLogic.buildPlayerTagExtractScript(), null)
+        } else {
+            wv.evaluateJavascript(PlayerPlaybackLogic.buildRestoreFullPageScript(), null)
+            if (wasPureExtracted) {
+                wasPureExtracted = false
+                wv.reload()
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.let { wv ->
+                destroyWebViewSafely(wv)
+                webViewRef = null
+                onWebViewBound(null)
+            }
+        }
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            WebView(ctx).apply {
+                playerJsRef.set(loadPlayerJsAsset(ctx))
+                setBackgroundColor(android.graphics.Color.BLACK)
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
+                    javaScriptCanOpenWindowsAutomatically = false
+                    setSupportMultipleWindows(true)
+                    userAgentString = userAgent
+                }
+                addJavascriptInterface(
+                    CAPlayerJsBridge { status, detail ->
+                        post { onExtractStatus(status, detail) }
+                    },
+                    "CAPlayerBridge",
+                )
+                webChromeClient = object : WebChromeClient() {
+                    override fun onCreateWindow(
+                        view: WebView?,
+                        isDialog: Boolean,
+                        isUserGesture: Boolean,
+                        resultMsg: Message?,
+                    ): Boolean {
+                        // 彻底吞掉 window.open / target="_blank" 弹窗（含跨源 iframe 弹窗），不劫持主 WebView
+                        return false
+                    }
+
+                    override fun onJsAlert(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        result: JsResult?,
+                    ): Boolean {
+                        if (extractFlagRef.get()) {
+                            result?.cancel()
+                            return true
+                        }
+                        return super.onJsAlert(view, url, message, result)
+                    }
+
+                    override fun onJsConfirm(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        result: JsResult?,
+                    ): Boolean {
+                        if (extractFlagRef.get()) {
+                            result?.cancel()
+                            return true
+                        }
+                        return super.onJsConfirm(view, url, message, result)
+                    }
+
+                    override fun onJsPrompt(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        defaultValue: String?,
+                        result: JsPromptResult?,
+                    ): Boolean {
+                        if (extractFlagRef.get()) {
+                            result?.cancel()
+                            return true
+                        }
+                        return super.onJsPrompt(view, url, message, defaultValue, result)
+                    }
+
+                    override fun onJsBeforeUnload(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        result: JsResult?,
+                    ): Boolean {
+                        result?.confirm()
+                        return true
+                    }
+                }
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): Boolean {
+                        val targetUrl = request?.url?.toString().orEmpty()
+                        val isMainFrame = request?.isForMainFrame ?: true
+                        val blocked = PlayerPlaybackLogic.shouldBlockNavigation(
+                            targetUrl = targetUrl,
+                            currentPageUrl = requestedPageUrlRef.get(),
+                            extractPlayerTag = extractFlagRef.get(),
+                            isForMainFrame = isMainFrame,
+                            hasGesture = request?.hasGesture() ?: false,
+                            pageSettled = pageSettledRef.get(),
+                            redirectsSoFar = initialRedirectCountRef.get(),
+                        )
+                        if (!blocked && isMainFrame && extractFlagRef.get() &&
+                            !PlayerPlaybackLogic.isSamePlaybackPage(targetUrl, requestedPageUrlRef.get())
+                        ) {
+                            // 记录加载完成前放行的首次落地重定向
+                            initialRedirectCountRef.incrementAndGet()
+                        }
+                        return blocked
+                    }
+
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): WebResourceResponse? {
+                        val reqUrl = request?.url?.toString().orEmpty()
+                        if (RuleMapper.isDirectMediaUrl(reqUrl)) {
+                            post { onSniffedMedia(reqUrl) }
+                            return super.shouldInterceptRequest(view, request)
+                        }
+                        if (PlayerPlaybackLogic.isBlockedAdRequest(reqUrl, requestedPageUrlRef.get())) {
+                            return WebResourceResponse(
+                                PlayerPlaybackLogic.emptyResponseMimeTypeForUrl(reqUrl),
+                                "utf-8",
+                                ByteArrayInputStream(ByteArray(0)),
+                            )
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
+                    override fun onPageStarted(view: WebView?, startedUrl: String?, favicon: Bitmap?) {
+                        super.onPageStarted(view, startedUrl, favicon)
+                        pageSettledRef.set(false)
+                        if (extractFlagRef.get() && view != null) {
+                            injectPlayerJs(view, playerJsRef.get())
+                            view.evaluateJavascript(PlayerPlaybackLogic.buildAntiPopupShieldScript(), null)
+                        }
+                    }
+
+                    override fun onPageCommitVisible(view: WebView?, commitUrl: String?) {
+                        super.onPageCommitVisible(view, commitUrl)
+                        if (extractFlagRef.get() && view != null) {
+                            injectPlayerJs(view, playerJsRef.get())
+                            view.evaluateJavascript(PlayerPlaybackLogic.buildAntiPopupShieldScript(), null)
+                            view.evaluateJavascript(PlayerPlaybackLogic.buildPlayerTagExtractScript(), null)
+                        }
+                    }
+
+                    override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                        super.onPageFinished(view, finishedUrl)
+                        if (!finishedUrl.isNullOrBlank() && finishedUrl != "about:blank") {
+                            pageSettledRef.set(true)
+                        }
+                        if (extractFlagRef.get() && view != null) {
+                            injectPlayerJs(view, playerJsRef.get())
+                            view.evaluateJavascript(PlayerPlaybackLogic.buildAntiPopupShieldScript(), null)
+                            view.evaluateJavascript(PlayerPlaybackLogic.buildPlayerTagExtractScript(), null)
+                        }
+                    }
+                }
+                webViewRef = this
+                onWebViewBound(this)
+                lastLoadedUrl = url
+                requestedPageUrlRef.set(url)
+                pageSettledRef.set(false)
+                initialRedirectCountRef.set(0)
+                loadUrl(url)
+            }
+        },
+        update = { webView ->
+            webViewRef = webView
+            onWebViewBound(webView)
+            if (lastLoadedUrl != url) {
+                lastLoadedUrl = url
+                requestedPageUrlRef.set(url)
+                pageSettledRef.set(false)
+                initialRedirectCountRef.set(0)
+                webView.loadUrl(url)
+            } else if (lastReloadToken != reloadToken) {
+                lastReloadToken = reloadToken
+                requestedPageUrlRef.set(lastLoadedUrl)
+                pageSettledRef.set(false)
+                initialRedirectCountRef.set(0)
+                webView.reload()
+            }
+        },
+        onRelease = { webView ->
+            destroyWebViewSafely(webView)
+            if (webViewRef === webView) {
+                webViewRef = null
+                onWebViewBound(null)
+            }
+        },
+        modifier = modifier,
+    )
+}
+
+/** 从 assets/player.js 读取网页播放器脚本（提取标签、防弹窗、防内部跳转、去广告）。 */
+private fun loadPlayerJsAsset(context: Context): String =
+    runCatching {
+        context.assets.open(PlayerPlaybackLogic.PLAYER_JS_ASSET).bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }.getOrDefault("")
+
+/** 注入 assets/player.js；脚本自身幂等，重复注入不会重复安装监听。 */
+private fun injectPlayerJs(webView: WebView, playerJs: String) {
+    if (playerJs.isBlank()) return
+    runCatching { webView.evaluateJavascript(playerJs, null) }
+}
+
+/**
+ * 彻底停止并销毁 WebView，防止退出播放页或切换播放模式后网页音视频在后台继续播放。
+ */
+internal fun destroyWebViewSafely(webView: WebView) {
+    runCatching {
+        webView.evaluateJavascript(PlayerPlaybackLogic.buildStopMediaScript(), null)
+    }
+    runCatching {
+        webView.stopLoading()
+        webView.onPause()
+        webView.loadUrl("about:blank")
+        webView.clearHistory()
+        webView.removeJavascriptInterface("CAPlayerBridge")
+        webView.removeAllViews()
+        webView.destroy()
+    }
+}
+

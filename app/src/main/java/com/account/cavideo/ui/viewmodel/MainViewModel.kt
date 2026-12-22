@@ -1,11 +1,14 @@
 package com.account.cavideo.ui.viewmodel
 
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.RequestBody.Companion.toRequestBody
 import android.app.Application
 import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import coil.Coil
 import coil.annotation.ExperimentalCoilApi
 import com.account.cavideo.data.repository.AppRepository
 import com.account.cavideo.data.engine.HomeApiParser
@@ -14,7 +17,7 @@ import com.account.cavideo.data.engine.HomeModelConverter
 import com.account.cavideo.data.engine.HomeSourceModel
 import com.account.cavideo.data.engine.RuleImportMerger
 import com.account.cavideo.data.engine.RuleMapper
-import com.account.cavideo.ui.player.PlayerPlaybackLogic
+import com.account.cavideo.ui.player.logic.PlayerPlaybackLogic
 import com.account.cavideo.data.engine.RuleUploadServer
 import com.account.cavideo.data.engine.SearchRuleCapabilities
 import com.account.cavideo.data.engine.WebParserEngine
@@ -29,21 +32,19 @@ import com.account.cavideo.data.model.PageBackgroundConfig
 import com.account.cavideo.data.model.AppThemeMode
 import com.account.cavideo.data.model.EpisodeItem
 import com.account.cavideo.data.model.FavoriteItem
-import com.account.cavideo.data.model.PlaySource
-import com.account.cavideo.data.model.PlayerPageInfo
 import com.account.cavideo.data.model.PreferredPlayerMode
 import com.account.cavideo.data.model.SavedWebParserRule
 import com.account.cavideo.data.model.SiteRuleGroup
 import com.account.cavideo.data.model.VideoDetail
 import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.data.model.WatchHistoryItem
-import com.account.cavideo.data.model.WebParserRunResult
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import com.shuyu.gsyvideoplayer.GSYVideoManager
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -57,82 +58,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.TimeUnit
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.UUID
-
-data class PlayerLaunchRequest(
-    val videoItem: VideoItem,
-    val playUrl: String,
-    val episodeName: String = "",
-    val episodes: List<EpisodeItem> = emptyList(),
-    val currentEpisodeIndex: Int = 0,
-    val resumePositionMs: Long = 0L,
-    /** 播放页规则解析出的数据；为 null 表示未使用播放页规则（沿用原有播放流程）。 */
-    val playerPage: PlayerPageInfo? = null,
-    /** 当前播放页地址（切集时用于按播放页规则继续解析）。 */
-    val pageUrl: String = "",
-    val playerPageRuleId: String = "",
-    val isResolvingPlayerPage: Boolean = false,
-)
-
-data class HomeUiState(
-    val needsConversion: Boolean = false,
-    val selectedGroupLabel: String = "",
-    val selectedRuleId: String = "",
-    val items: List<VideoItem> = emptyList(),
-    val currentPage: Int = 1,
-    val isLoading: Boolean = false,
-    val isLoadingMore: Boolean = false,
-    val error: String? = null,
-    val lastElapsedMs: Long = 0L,
-)
-
-data class SearchUiState(
-    val query: String = "",
-    val searchAllSources: Boolean = true,
-    val searchRuleId: String = "",
-    val searchGroupLabel: String = "",
-    val isSearching: Boolean = false,
-    val results: List<VideoItem> = emptyList(),
-    val error: String? = null,
-    /** 当前结果对应的页码 */
-    val currentPage: Int = 1,
-    val isLoadingMore: Boolean = false,
-    /** 分页规则是否还可能有下一页 */
-    val canLoadMore: Boolean = false,
-    /** 是否已经发起过一次请求（用于区分初始状态与空结果） */
-    val hasLoaded: Boolean = false,
-)
-
-data class UserProfileUiState(
-    val actor: ActorItem? = null,
-    val groupLabel: String = "",
-    val info: ActorItem? = null,
-    val works: List<VideoItem> = emptyList(),
-    val isLoading: Boolean = false,
-    val error: String? = null,
-    val ruleName: String = "",
-    val fromSearch: Boolean = false,
-)
-
-data class DetailUiState(
-    val baseItem: VideoItem? = null,
-    val detail: VideoDetail? = null,
-    val isLoading: Boolean = false,
-    val error: String? = null,
-    val selectedDetailRuleId: String = "",
-)
-
-data class RuleTestUiState(
-    val ruleId: String = "",
-    val customUrl: String = "",
-    val isRunning: Boolean = false,
-    val result: WebParserRunResult? = null,
-)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -222,15 +149,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ==================== Home ====================
 
-    fun homeSourceLabel(): String {
-        val config = _settings.value.homeDataSource
-        return when (config.mode) {
-            HomeDataSourceMode.RULE -> _rules.value.firstOrNull { it.id == config.ruleId }?.name ?: "规则已失效"
-            HomeDataSourceMode.API -> "自定义接口"
-            HomeDataSourceMode.NONE -> "未配置数据源"
-        }
-    }
-
     /** columns 为 null 表示跟随默认 */
     fun setHomeRuleColumns(ruleId: String, columns: Int?) {
         if (ruleId.isBlank()) return
@@ -262,12 +180,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun homeRuleModel(rule: SavedWebParserRule): HomeSourceModel = HomeModelConverter.detectRuleModel(rule)
 
     fun homeRuleFieldKeys(rule: SavedWebParserRule): Set<String> = HomeModelConverter.fieldKeys(rule.tree)
-
-    fun savedHomeRuleConversionJson(ruleId: String): String = _settings.value.homeRuleConversions[ruleId].orEmpty()
-
-    fun savedHomeApiConversionJson(): String = _settings.value.homeApiConversion
-
-    fun validateHomeConversion(raw: String): Result<HomeConversionModel> = runCatching { HomeConversionModel.parse(raw) }
 
     fun saveHomeRuleConversion(ruleId: String, raw: String): Result<Unit> = runCatching {
         require(ruleId.isNotBlank()) { "请先选择规则" }
@@ -816,14 +728,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun switchDetailRule(ruleId: String) {
-        val item = _detailState.value.baseItem ?: return
-        val rule = _rules.value.firstOrNull { it.id == ruleId } ?: return
-        detailJob?.cancel()
-        _detailState.update { it.copy(selectedDetailRuleId = rule.id, isLoading = true, error = null) }
-        fetchVideoDetail(item, rule)
-    }
-
     private fun fetchVideoDetail(item: VideoItem, detailRule: SavedWebParserRule) {
         detailJob?.cancel()
         detailJob = viewModelScope.launch {
@@ -952,11 +856,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (RuleMapper.isDirectMediaUrl(pageUrl)) return
         val rule = playerPageRuleFor(req) ?: return
         resolvePlayerPage(pageUrl, rule, episodeName)
-    }
-
-    private fun switchPlayerToEpisode(req: PlayerLaunchRequest, index: Int) {
-        val ep = req.episodes.getOrNull(index) ?: return
-        switchPlayerToPage(ep.url, ep.name, index)
     }
 
     fun canPlayNextEpisode(): Boolean {
@@ -1115,10 +1014,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return player
     }
 
-    fun setNativePlaybackSpeed(speed: Float) {
-        _activeExoPlayer.value?.playbackParameters = PlaybackParameters(speed)
-    }
-
     fun releaseNativePlayer() {
         val player = _activeExoPlayer.value
         _activeExoPlayer.value = null
@@ -1146,6 +1041,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * 从悬浮小窗恢复完整播放页时：读取小窗 ExoPlayer 当前播放进度并立即释放它，
+     * 交给播放页内的 GSYVideoPlayer 无缝续播且杜绝双声道。
+     */
+    fun consumeMiniPlayerResumePosition(targetUrl: String): Long {
+        val player = _activeExoPlayer.value ?: return 0L
+        val pos = if (activeExoUrl == targetUrl) {
+            runCatching { player.currentPosition }.getOrDefault(0L)
+        } else {
+            0L
+        }
+        releaseNativePlayer()
+        return pos.coerceAtLeast(0L)
+    }
+
     /** 切换到应用内悬浮小窗（仅原生播放启用，保持 ExoPlayer 存活）。 */
     fun enterMiniPlayer(): Boolean {
         if (_activeExoPlayer.value == null || _playerRequest.value == null) return false
@@ -1162,13 +1072,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun stopAndClosePlayer() {
         playerPageJob?.cancel()
         _isMiniPlayerActive.value = false
+        runCatching { GSYVideoManager.releaseAllVideos() }
         releaseNativePlayer()
         _playerRequest.value = null
     }
 
     // ==================== Favorites & History ====================
-
-    fun isFavorite(id: String): Boolean = _favorites.value.any { it.id == id }
 
     fun toggleFavorite(item: VideoItem) {
         val exists = _favorites.value.any { it.id == item.id }
@@ -1179,12 +1088,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _favorites.value = updated
         showToast(if (exists) "已取消收藏" else "已加入追剧收藏")
-        viewModelScope.launch(Dispatchers.IO) { repo.saveFavorites(updated) }
-    }
-
-    fun removeFavorite(id: String) {
-        val updated = _favorites.value.filter { it.id != id }
-        _favorites.value = updated
         viewModelScope.launch(Dispatchers.IO) { repo.saveFavorites(updated) }
     }
 
@@ -1463,28 +1366,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         applyRulesList(updated, persist = true)
     }
 
-    fun updateRuleBasic(ruleId: String, name: String, url: String, method: String, executeJs: Boolean) {
-        val updated = _rules.value.map {
-            if (it.id == ruleId) {
-                it.copy(
-                    name = name.trim().ifBlank { it.name },
-                    url = url.trim(),
-                    method = method.uppercase(),
-                    executeJs = executeJs,
-                    updatedAt = System.currentTimeMillis(),
-                )
-            } else it
-        }
-        applyRulesList(updated, persist = true)
-        showToast("已保存规则修改")
-    }
-
     fun deleteRule(ruleId: String) {
         val updated = _rules.value.filter { it.id != ruleId }
         applyRulesList(updated, persist = true)
         showToast("已删除规则")
     }
-
 
     fun setAllRulesEnabled(enabled: Boolean) {
         if (_rules.value.isEmpty()) return
@@ -1671,15 +1557,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     @OptIn(ExperimentalCoilApi::class)
-    fun clearImageCache() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val loader = Coil.imageLoader(getApplication())
-            loader.memoryCache?.clear()
-            loader.diskCache?.clear()
-            showToast("图片缓存已清理")
-        }
-    }
-
     fun storageContext(): Context = getApplication()
 
     fun backgroundFiles(): List<File> = repo.backgroundFiles()

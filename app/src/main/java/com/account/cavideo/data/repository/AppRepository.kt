@@ -219,8 +219,6 @@ class AppRepository(private val context: Context) {
         return freed
     }
 
-    fun appContext(): Context = context
-
     private fun decodeColumnMap(raw: String?): Map<String, Int> {
         if (raw.isNullOrBlank()) return emptyMap()
         return runCatching {
