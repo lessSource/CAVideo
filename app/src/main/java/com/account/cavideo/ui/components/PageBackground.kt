@@ -105,16 +105,18 @@ private fun BackgroundLayer(config: PageBackgroundConfig, dark: Boolean) {
         }
         BackgroundKind.IMAGE -> {
             val file = File(config.imagePath)
-            if (file.exists()) {
-                AsyncImage(
-                    model = file,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(blurModifier),
-                )
-            }
+            val placeholder = rememberPlaceholderPainter()
+            AsyncImage(
+                model = file.takeIf { it.exists() },
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(blurModifier),
+                placeholder = placeholder,
+                error = placeholder,
+                fallback = placeholder,
+            )
         }
         BackgroundKind.NONE -> Unit
     }

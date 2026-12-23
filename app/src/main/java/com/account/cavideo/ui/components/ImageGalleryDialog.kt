@@ -167,6 +167,8 @@ private fun ZoomableImage(
                     translationX = offset.x,
                     translationY = offset.y,
                 ),
+            loading = { ImagePlaceholder(modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) },
+            error = { ImagePlaceholder(modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) },
         )
     }
 }

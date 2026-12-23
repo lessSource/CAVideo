@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.account.cavideo.data.model.AppRuleMode
 import com.account.cavideo.data.model.HomeDataSourceConfig
 import com.account.cavideo.data.model.HomeDataSourceMode
 import com.account.cavideo.data.model.defaultRuleColumns
@@ -137,11 +138,11 @@ fun HomeSourceSettingsScreen(
                 )
 
                 if (mode == HomeDataSourceMode.RULE) {
-                    SourceGroup("选择规则") {
-                        val candidates = rules.filter { it.enabled }
+                    SourceGroup("选择规则（仅支持后缀为 home 的规则）") {
+                        val candidates = rules.filter { it.enabled && it.isHomeRule }
                         if (candidates.isEmpty()) {
                             Text(
-                                "规则库里没有已启用的规则。可以先到规则管理导入或启用规则。",
+                                "规则库里没有后缀为 home 的已启用规则。请先到规则管理导入或启用以 home 结尾的首页规则。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -164,7 +165,7 @@ fun HomeSourceSettingsScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(rule.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        rule.groupLabel + " · " + rule.url.ifBlank { "未设置 URL" },
+                                        rule.groupLabel + " · " + rule.ruleMode.label + " · " + rule.url.ifBlank { "未设置 URL" },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -212,6 +213,13 @@ fun HomeSourceSettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (selectedRule?.ruleMode != AppRuleMode.BROWSE) {
+                            Text(
+                                "当前规则按站点前缀为视频类型，首页固定两列；下面的列数设置仅在浏览类型的站点生效。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         ColumnChoiceRow(
                             manual = manual,
                             defaultCols = defaultCols,
@@ -309,6 +317,11 @@ fun HomeSourceSettingsScreen(
                     val manualApi = settings.homeApiColumns.takeIf { it in 1..3 }
                     SourceGroup("首页列表列数") {
                         Text(
+                            "自定义接口按视频类型显示，首页固定两列。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
                             "自定义接口 · 默认 2 列",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -378,9 +391,11 @@ fun HomeSourceSettingsScreen(
             Button(
                 onClick = {
                     val config = draft()
-                    if (!config.isConfigured) {
+                    val validHomeRule = mode != HomeDataSourceMode.RULE ||
+                        rules.any { it.id == config.ruleId && it.enabled && it.isHomeRule }
+                    if (!config.isConfigured || !validHomeRule) {
                         testOk = false
-                        testMessage = if (mode == HomeDataSourceMode.RULE) "请选择一条规则" else "请填写接口地址"
+                        testMessage = if (mode == HomeDataSourceMode.RULE) "请选择一条后缀为 home 的规则" else "请填写接口地址"
                     } else {
                         viewModel.saveHomeDataSource(config)
                         onBack()

@@ -52,7 +52,9 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.data.model.WatchHistoryItem
+import com.account.cavideo.ui.components.ImagePlaceholder
 import com.account.cavideo.ui.components.StatusPill
+import com.account.cavideo.ui.components.rememberPlaceholderPainter
 import com.account.cavideo.ui.theme.AccentIndigo
 import com.account.cavideo.ui.theme.AccentRose
 
@@ -91,13 +93,20 @@ internal fun DetailHeroHeader(
                             .fillMaxWidth()
                             .height(300.dp),
                     ) {
+                        val backdropPlaceholder = rememberPlaceholderPainter(portraitContainer = false)
+                        val posterPlaceholder = rememberPlaceholderPainter(portraitContainer = true)
                         if (item.pic.isNotBlank()) {
                             AsyncImage(
                                 model = backdropRequest,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
+                                placeholder = backdropPlaceholder,
+                                error = backdropPlaceholder,
+                                fallback = backdropPlaceholder,
                             )
+                        } else {
+                            ImagePlaceholder(modifier = Modifier.fillMaxSize(), portraitContainer = false)
                         }
                         Box(
                             modifier = Modifier
@@ -184,7 +193,12 @@ internal fun DetailHeroHeader(
                                         contentDescription = item.name,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
+                                        placeholder = posterPlaceholder,
+                                        error = posterPlaceholder,
+                                        fallback = posterPlaceholder,
                                     )
+                                } else {
+                                    ImagePlaceholder(modifier = Modifier.fillMaxSize(), portraitContainer = true)
                                 }
                             }
 

@@ -248,6 +248,26 @@
   // ------------------------------------------------------------------
   // 2. 定位播放器
   // ------------------------------------------------------------------
+
+  // 自定义播放器的按钮和进度条通常是 video 的兄弟节点。只留 video 会把它们藏掉。
+  function playerShellOf(video) {
+    if (!video) return video;
+    var cur = video.parentElement;
+    var hops = 0;
+    while (cur && cur !== document.body && cur !== document.documentElement && hops < 6) {
+      var name = ((cur.id || '') + ' ' + classText(cur)).toLowerCase();
+      if (/(^|\s)(xgplayer|dplayer|art-video-player|video-js|plyr)(\s|$)/.test(name)) return cur;
+      var bar = null;
+      try {
+        bar = cur.querySelector('.xgplayer-controls, .dplayer-controller, .art-controls, .vjs-control-bar, .plyr__controls');
+      } catch (_) {}
+      if (bar && !video.contains(bar)) return cur;
+      cur = cur.parentElement;
+      hops++;
+    }
+    return video;
+  }
+
   function findBestTarget() {
     var i, el;
 
@@ -281,6 +301,10 @@
       return { el: bestIframe, kind: 'iframe', desc: '保留播放 iframe' };
     }
     if (bestVideo && bestVideoScore > 0) {
+      var shell = playerShellOf(bestVideo);
+      if (shell !== bestVideo) {
+        return { el: shell, kind: 'container', desc: '保留播放器和操作栏' };
+      }
       return { el: bestVideo, kind: 'video', desc: '保留页面 video' };
     }
 
@@ -305,6 +329,10 @@
       var inner = bestBox.querySelectorAll('video, iframe');
       if (inner.length === 1 && !isAdElement(inner[0])) {
         var innerTag = tagOf(inner[0]);
+        var innerShell = innerTag === 'video' ? playerShellOf(inner[0]) : inner[0];
+        if (innerShell !== inner[0]) {
+          return { el: innerShell, kind: 'container', desc: '保留播放器和操作栏' };
+        }
         return { el: inner[0], kind: innerTag, desc: '纯净 <' + innerTag + '> 全屏' };
       }
       return { el: bestBox, kind: 'container', desc: '纯净播放器容器全屏' };
@@ -315,11 +343,34 @@
   // ------------------------------------------------------------------
   // 3. 去广告 / 清理透明点击劫持遮罩
   // ------------------------------------------------------------------
-  function removeNode(node) {
-    try { node.parentNode && node.parentNode.removeChild(node); } catch (_) {}
+  function hideNode(node) {
+    if (!node || node.nodeType !== 1 || node.id === STYLE_ID) return;
+    var tag = tagOf(node);
+    // 脚本和样式留在原处，避免删节点后页面框架把整棵树重新插回来。
+    if (tag === 'script' || tag === 'style' || tag === 'link' || tag === 'meta') return;
+    try {
+      if (node.getAttribute('data-ca-hidden') === '1') return;
+      node.setAttribute('data-ca-hidden', '1');
+      node.style.setProperty('display', 'none', 'important');
+      node.style.setProperty('visibility', 'hidden', 'important');
+      node.style.setProperty('pointer-events', 'none', 'important');
+    } catch (_) {}
   }
 
   function pruneToTarget(targetEl) {
+    if (!targetEl || !document.documentElement) return;
+    var obs = window.__caPlayerExtractObserver;
+    if (obs) obs.disconnect();
+    try {
+    pruneToTargetInner(targetEl);
+    } finally {
+      if (obs) {
+        try { obs.observe(document.documentElement || document.body, { childList: true, subtree: true }); } catch (_) {}
+      }
+    }
+  }
+
+  function pruneToTargetInner(targetEl) {
     if (!targetEl || !document.documentElement) return;
     var keep = [];
     function mark(el) {
@@ -342,7 +393,7 @@
     for (var n = nodes.length - 1; n >= 0; n--) {
       var node = nodes[n];
       if (keep.indexOf(node) >= 0 || node.id === STYLE_ID) continue;
-      removeNode(node);
+      hideNode(node);
     }
     lockChildFrames();
   }
@@ -374,8 +425,7 @@
     while (cur && cur !== document.documentElement) { cur.setAttribute('data-ca-keep', '1'); cur = cur.parentElement; }
     document.documentElement.setAttribute('data-ca-keep', '1');
     if (document.body) document.body.setAttribute('data-ca-keep', '1');
-    var kids = el.querySelectorAll('*');
-    for (var j = 0; j < kids.length; j++) kids[j].setAttribute('data-ca-keep', '1');
+    // 后代不套铺满样式，否则按钮、进度条会被拉成整屏。
   }
 
   function applyExtraction(target) {
@@ -390,6 +440,7 @@
     }
     style.setAttribute('data-ca-keep', '1');
     style.textContent =
+      '[data-ca-hidden="1"] { display: none !important; visibility: hidden !important; pointer-events: none !important; }' +
       'html, body { margin: 0 !important; padding: 0 !important; width: 100% !important; height: 100% !important; overflow: hidden !important; background: #000 !important; }' +
       '[data-ca-keep="1"] { margin: 0 !important; padding: 0 !important; border: 0 !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; min-width: 0 !important; min-height: 0 !important; overflow: hidden !important; background: #000 !important; transform: none !important; box-sizing: border-box !important; }' +
       '[data-ca-player-target="1"] { position: fixed !important; left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important; z-index: 2147483647 !important; display: block !important; visibility: visible !important; pointer-events: auto !important; background: #000 !important; }' +
@@ -445,7 +496,7 @@
             }
           }
         });
-        obs.observe(document.documentElement || document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+        obs.observe(document.documentElement || document.body, { childList: true, subtree: true });
         window.__caPlayerExtractObserver = obs;
       }
     } catch (_) {}
@@ -510,6 +561,13 @@
       nodes[i].removeAttribute('data-ca-keep');
       nodes[i].removeAttribute('data-ca-player-target');
     }
+    var hidden = document.querySelectorAll('[data-ca-hidden="1"]');
+    for (var h = 0; h < hidden.length; h++) {
+      hidden[h].removeAttribute('data-ca-hidden');
+      hidden[h].style.removeProperty('display');
+      hidden[h].style.removeProperty('visibility');
+      hidden[h].style.removeProperty('pointer-events');
+    }
     return 'restored';
   };
 
@@ -536,4 +594,70 @@
     } catch (_) {}
     return 'stopped';
   };
+
+  function emitVideoEvent(type, video) {
+    try {
+      var bridge = window.CAPlayerBridge;
+      try {
+        if ((!bridge || typeof bridge.onVideoEvent !== 'function') && window.parent && window.parent !== window) {
+          bridge = window.parent.CAPlayerBridge;
+        }
+      } catch (_) {}
+      if (!bridge || typeof bridge.onVideoEvent !== 'function' || !video) return;
+      var t = Number(video.currentTime) || 0;
+      var d = Number(video.duration);
+      if (!isFinite(d) || d < 0) d = 0;
+      bridge.onVideoEvent(String(type || ''), t, d, !!video.paused);
+    } catch (_) {}
+  }
+
+  function bindVideo(video) {
+    if (!video || video.__caVideoBound) return;
+    video.__caVideoBound = true;
+    var lastReport = 0;
+    var names = ['play', 'pause', 'playing', 'waiting', 'ended', 'seeked', 'error', 'loadedmetadata', 'click'];
+    for (var i = 0; i < names.length; i++) {
+      (function (name) {
+        video.addEventListener(name, function () { emitVideoEvent(name, video); });
+      })(names[i]);
+    }
+    video.addEventListener('timeupdate', function () {
+      var now = Date.now();
+      if (now - lastReport < 5000) return;
+      lastReport = now;
+      emitVideoEvent('timeupdate', video);
+    });
+  }
+
+  function bindVideosIn(doc) {
+    if (!doc) return;
+    var list = doc.querySelectorAll('video');
+    for (var i = 0; i < list.length; i++) bindVideo(list[i]);
+    var frames = doc.querySelectorAll('iframe');
+    for (var j = 0; j < frames.length; j++) {
+      var frame = frames[j];
+      try { bindVideosIn(frame.contentDocument); } catch (_) {}
+      if (!frame.__caFrameBound) {
+        frame.__caFrameBound = true;
+        frame.addEventListener('load', function () {
+          try { bindVideosIn(this.contentDocument); } catch (_) {}
+        });
+      }
+    }
+  }
+
+  api.watchVideoEvents = function () {
+    bindVideosIn(document);
+    if (window.__caVideoEventWatch) return 'watching';
+    window.__caVideoEventWatch = true;
+    try {
+      var obs = new MutationObserver(function () { bindVideosIn(document); });
+      obs.observe(document.documentElement || document, { childList: true, subtree: true });
+    } catch (_) {}
+    try {
+      setInterval(function () { bindVideosIn(document); }, 1500);
+    } catch (_) {}
+    return 'watching';
+  };
+
 })();

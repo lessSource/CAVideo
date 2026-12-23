@@ -47,6 +47,8 @@ fun ImageLightboxDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(12.dp),
+                loading = { ImagePlaceholder(modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.Fit) },
+                error = { ImagePlaceholder(modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.Fit) },
             )
             IconButton(
                 onClick = onDismiss,

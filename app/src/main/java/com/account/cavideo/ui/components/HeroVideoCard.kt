@@ -59,7 +59,11 @@ fun HeroVideoCard(
                     contentDescription = item.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
+                    loading = { ImagePlaceholder(modifier = Modifier.fillMaxSize(), portraitContainer = false) },
+                    error = { ImagePlaceholder(modifier = Modifier.fillMaxSize(), portraitContainer = false) },
                 )
+            } else {
+                ImagePlaceholder(modifier = Modifier.fillMaxSize(), portraitContainer = false)
             }
             Box(
                 modifier = Modifier

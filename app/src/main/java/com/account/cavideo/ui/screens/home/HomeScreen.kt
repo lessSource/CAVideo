@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,18 +26,21 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.account.cavideo.data.model.AppRuleMode
+import com.account.cavideo.data.model.HomeDataSourceMode
 import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.ui.components.BouncyOverscrollBox
 import com.account.cavideo.ui.components.EmptyStateCard
@@ -44,6 +48,7 @@ import com.account.cavideo.ui.components.PosterVideoCard
 import com.account.cavideo.ui.components.ShimmerVideoGrid
 import com.account.cavideo.ui.components.pageRootBackground
 import com.account.cavideo.ui.viewmodel.MainViewModel
+import com.account.cavideo.util.debugPrint
 
 @Composable
 fun HomeScreen(
@@ -57,15 +62,21 @@ fun HomeScreen(
     val settings by viewModel.settings.collectAsState()
     val rules by viewModel.rules.collectAsState()
     val configured = settings.homeDataSource.isConfigured
+    val homeRule = if (settings.homeDataSource.mode == HomeDataSourceMode.RULE) {
+        rules.firstOrNull { it.id == settings.homeDataSource.ruleId }
+    } else {
+        null
+    }
     val sourceLabel = when (settings.homeDataSource.mode) {
-        com.account.cavideo.data.model.HomeDataSourceMode.RULE ->
-            rules.firstOrNull { it.id == settings.homeDataSource.ruleId }?.name ?: "规则已失效"
-        com.account.cavideo.data.model.HomeDataSourceMode.API -> "自定义接口"
-        com.account.cavideo.data.model.HomeDataSourceMode.NONE -> "未配置数据源"
+        HomeDataSourceMode.RULE -> homeRule?.name ?: "规则已失效"
+        HomeDataSourceMode.API -> "自定义接口"
+        HomeDataSourceMode.NONE -> "未配置数据源"
     }
 
-    // 首页列数由「首页数据源」里的手动设置决定，未设置时按规则默认值（whats 开头 1 列，其余 2 列）
-    val columns = settings.homeColumnsFor(rules).coerceAtLeast(1)
+    // 类型按首页规则的站点前缀自动判断，接口或未配置时为视频类型；视频类型固定两列，浏览类型沿用「首页数据源」里的列数设置
+    val ruleMode = homeRule?.ruleMode ?: AppRuleMode.VIDEO
+    val videoLayout = ruleMode == AppRuleMode.VIDEO
+    val columns = if (videoLayout) 2 else settings.homeColumnsFor(rules).coerceAtLeast(1)
 
     Column(modifier = Modifier
             .fillMaxSize()
@@ -90,7 +101,7 @@ fun HomeScreen(
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
-                        text = sourceLabel,
+                        text = sourceLabel + " · " + ruleMode.label,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -130,11 +141,11 @@ fun HomeScreen(
                 )
             }
 
-            homeState.isLoading && homeState.items.isEmpty() -> {
+            homeState.isLoading && homeState.items.isEmpty() && homeState.videoHome == null -> {
                 ShimmerVideoGrid(columns = columns)
             }
 
-            homeState.error != null && homeState.items.isEmpty() -> {
+            homeState.error != null && homeState.items.isEmpty() && homeState.videoHome == null -> {
                 EmptyStateCard(
                     icon = Icons.Rounded.CloudOff,
                     title = "内容加载失败",
@@ -143,6 +154,22 @@ fun HomeScreen(
                     onPrimaryAction = { viewModel.refreshHome() },
                     secondaryActionLabel = "修改首页数据源",
                     onSecondaryAction = onOpenHomeSourceSettings,
+                )
+            }
+
+            homeState.videoHome != null -> {
+                VideoHomeContent(
+                    videoHome = homeState.videoHome!!,
+                    categoryStates = homeState.categoryStates,
+                    columns = columns,
+                    videoLayout = videoLayout,
+                    onOpenDetail = onOpenDetail,
+                    onEnsureCategoryLoaded = { viewModel.loadVideoHomeCategory(it) },
+                    onRefreshCategory = { viewModel.loadVideoHomeCategory(it, force = true, isRefresh = true) },
+                    onLoadMoreCategory = { viewModel.loadNextVideoHomeCategoryPage(it) },
+                    onRefreshHome = { viewModel.refreshHome() },
+                    homeRefreshing = homeState.isLoading,
+                    onSelectFilter = { cat, key, id -> viewModel.selectVideoHomeFilter(cat, key, id) },
                 )
             }
 
@@ -159,8 +186,22 @@ fun HomeScreen(
             }
 
             else -> {
+                val gridState = rememberLazyGridState()
+                LaunchedEffect(gridState) {
+                    snapshotFlow {
+                        val info = gridState.layoutInfo
+                        val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        info.totalItemsCount > 0 && last >= info.totalItemsCount - 4
+                    }.collect { nearEnd -> if (nearEnd) viewModel.loadNextHomePage() }
+                }
                 BouncyOverscrollBox(modifier = Modifier.fillMaxSize()) {
+                  PullToRefreshBox(
+                    isRefreshing = homeState.isLoading,
+                    onRefresh = { viewModel.refreshHome() },
+                    modifier = Modifier.fillMaxSize(),
+                  ) {
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Fixed(columns),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 92.dp),
@@ -168,28 +209,19 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(homeState.items, key = { it.id }) { item ->
-                            PosterVideoCard(item = item, onClick = { onOpenDetail(item) })
+                            PosterVideoCard(item = item, onClick = { onOpenDetail(item) }, videoLayout = videoLayout)
                         }
-                        item(span = { GridItemSpan(columns) }) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 12.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (homeState.isLoadingMore) {
-                                    CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
-                                } else {
-                                    OutlinedButton(
-                                        onClick = { viewModel.loadNextHomePage() },
-                                        shape = RoundedCornerShape(12.dp),
-                                    ) {
-                                        Text("加载下一页（第 " + (homeState.currentPage + 1) + " 页）")
-                                    }
-                                }
+                        if (homeState.isLoadingMore || !homeState.canLoadMore) {
+                            item(span = { GridItemSpan(columns) }) {
+                                HomePagingFooter(
+                                    loadingMore = homeState.isLoadingMore,
+                                    endText = if (!homeState.isLoadingMore) "没有更多了" else null,
+                                )
                             }
                         }
                     }
+                    ScrollToTopButton(gridState)
+                  }
                 }
             }
         }

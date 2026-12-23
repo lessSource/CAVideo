@@ -25,6 +25,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,6 +39,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.account.cavideo.data.model.BackgroundPage
 import com.account.cavideo.ui.components.FloatingMiniPlayer
+import com.account.cavideo.ui.components.LocalPlaceholderImageMode
 import com.account.cavideo.ui.components.PageBackgroundContainer
 import com.account.cavideo.ui.screens.detail.DetailScreen
 import com.account.cavideo.ui.screens.home.HomeScreen
@@ -88,6 +90,7 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
     val currentRoute = navBackStackEntry?.destination?.route
 
     CAVideoTheme(themeMode = settings.themeMode) {
+      CompositionLocalProvider(LocalPlaceholderImageMode provides settings.placeholderImageMode) {
         // 根容器高度固定为全屏：底部导航栏放在 home / mine 各自的路由内部，
         // 路由切换时外层不再改变内容高度，避免二级页返回时被向上挤压。
         Box(
@@ -351,7 +354,8 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                     )
                 }
             }
-        }
+      }
+    }
 }
 
 private val topLevelRoutes = setOf("home", "mine")

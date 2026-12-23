@@ -5,10 +5,8 @@ import com.account.cavideo.ui.components.BouncyOverscrollBox
 import com.account.cavideo.ui.components.pageRootBackground
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,7 +52,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -66,6 +66,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.account.cavideo.data.engine.SearchRuleCapabilities
+import com.account.cavideo.data.model.AppRuleMode
 import com.account.cavideo.data.model.VideoItem
 import androidx.compose.foundation.shape.CircleShape
 import com.account.cavideo.ui.components.EmptyStateCard
@@ -85,13 +86,23 @@ fun SearchScreen(
     val history by viewModel.searchHistory.collectAsState()
     val rules by viewModel.rules.collectAsState()
     val groups by viewModel.siteGroups.collectAsState()
+    val settings by viewModel.settings.collectAsState()
+    // 类型按所选规则或分组的站点前缀自动判断；「全部」时为视频类型
     val keyboard = LocalSoftwareKeyboardController.current
-    val enabledRules = rules.filter { it.enabled }
+    val enabledRules = rules.filter { it.enabled && !it.isHomeRule }
+    var showRulePicker by remember { mutableStateOf(false) }
 
     val singleRule = if (searchState.searchRuleId.isNotBlank()) {
         enabledRules.firstOrNull { it.id == searchState.searchRuleId }
     } else null
     val directMode = singleRule != null && !SearchRuleCapabilities.hasSearchField(singleRule)
+    val ruleMode = when {
+        singleRule != null -> singleRule.ruleMode
+        searchState.searchGroupLabel.isNotBlank() -> AppRuleMode.fromPrefix(searchState.searchGroupLabel)
+        searchState.searchRuleId.isBlank() -> AppRuleMode.VIDEO
+        else -> settings.ruleMode
+    }
+    val videoLayout = ruleMode == AppRuleMode.VIDEO
     val paged = singleRule != null && SearchRuleCapabilities.supportsPaging(singleRule)
     val scopeName = when {
         singleRule != null -> singleRule.name
@@ -185,40 +196,17 @@ fun SearchScreen(
             return@Column
         }
 
-        Row(
+        SearchScopeButton(
+            text = if (searchState.searchRuleId.isBlank() && searchState.searchGroupLabel.isBlank()) "全部搜索规则" else scopeName,
+            detail = enabledRules.size.toString() + " 条规则 · " + ruleMode.label,
+            onClick = {
+                keyboard?.hide()
+                showRulePicker = true
+            },
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            SearchScopeChip(
-                text = "全部搜索规则",
-                selected = searchState.searchRuleId.isBlank() && searchState.searchGroupLabel.isBlank(),
-                onClick = { viewModel.selectSearchScope(all = true) },
-            )
-            groups.forEach { group ->
-                val groupEnabled = group.rules.filter { it.enabled }
-                if (groupEnabled.isNotEmpty()) {
-                    SearchScopeChip(
-                        text = group.label,
-                        badge = groupEnabled.size.toString(),
-                        selected = searchState.searchGroupLabel == group.label && searchState.searchRuleId.isBlank(),
-                        onClick = { viewModel.selectSearchScope(all = false, groupLabel = group.label) },
-                    )
-                    groupEnabled.forEach { rule ->
-                        val searchable = SearchRuleCapabilities.hasSearchField(rule)
-                        val rulePaged = SearchRuleCapabilities.supportsPaging(rule)
-                        SearchScopeChip(
-                            text = rule.name,
-                            badge = (if (searchable) "搜索" else "列表") + if (rulePaged) " · 分页" else "",
-                            selected = searchState.searchRuleId == rule.id,
-                            onClick = { viewModel.selectSearchScope(all = false, ruleId = rule.id) },
-                        )
-                    }
-                }
-            }
-        }
+        )
 
         if (singleRule != null) {
             Row(
@@ -280,6 +268,7 @@ fun SearchScreen(
                             PosterVideoCard(
                                 item = item,
                                 onClick = { onOpenDetail(item) },
+                                videoLayout = videoLayout,
                             )
                         }
                         if (paged) {
@@ -398,6 +387,27 @@ fun SearchScreen(
             }
         }
     }
+
+    if (showRulePicker) {
+        SearchRulePickerSheet(
+            groups = groups,
+            selectedRuleId = searchState.searchRuleId,
+            selectedGroupLabel = searchState.searchGroupLabel,
+            onSelectAll = {
+                viewModel.selectSearchScope(all = true)
+                showRulePicker = false
+            },
+            onSelectGroup = { label ->
+                viewModel.selectSearchScope(all = false, groupLabel = label)
+                showRulePicker = false
+            },
+            onSelectRule = { id ->
+                viewModel.selectSearchScope(all = false, ruleId = id)
+                showRulePicker = false
+            },
+            onDismiss = { showRulePicker = false },
+        )
+    }
 }
 
 @Composable
@@ -474,42 +484,6 @@ private fun CapsuleSearchField(
             ) {
                 Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(16.dp))
             }
-        }
-    }
-}
-
-@Composable
-private fun SearchScopeChip(
-    text: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    badge: String? = null,
-) {
-    Row(modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
-            .border(
-                0.7.dp,
-                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                RoundedCornerShape(999.dp),
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-        )
-        if (badge != null) {
-            Spacer(Modifier.width(6.dp))
-            Text(
-                badge,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (selected) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

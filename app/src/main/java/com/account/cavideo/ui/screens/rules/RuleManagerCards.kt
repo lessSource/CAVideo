@@ -186,6 +186,7 @@ internal fun RuleManageCard(
                     SoftBadge(rule.method, MaterialTheme.colorScheme.onSurfaceVariant)
                     if (rule.executeJs) SoftBadge("JS", AccentAmber)
                     if (!rule.enabled) SoftBadge("已停用", AccentRose)
+                    SoftBadge(rule.ruleMode.label, MaterialTheme.colorScheme.primary)
                 }
             }
             Switch(checked = rule.enabled, onCheckedChange = onToggle)
@@ -281,6 +282,7 @@ internal fun SoftBadge(text: String, color: Color) {
 }
 
 internal fun roleColor(role: RuleRole): Color = when (role) {
+    RuleRole.HOME -> AccentIndigo
     RuleRole.VIDEO_LIST -> AccentIndigo
     RuleRole.VIDEO_DETAIL -> AccentRose
     RuleRole.SEARCH -> AccentCyan

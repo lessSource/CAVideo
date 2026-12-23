@@ -392,6 +392,9 @@ private val blockedAdHosts = setOf(
     /** 进入「提取播放标签」纯净模式（需先注入 assets/player.js）。 */
     fun buildPlayerTagExtractScript(): String = callPlayerJs("extract")
 
+    /** 监听页面及同域 iframe 里的 video 事件，并通过 CAPlayerBridge 回传原生。 */
+    fun buildWatchVideoEventsScript(): String = callPlayerJs("watchVideoEvents")
+
     /** 退出纯净模式（需先注入 assets/player.js）；配合 WebView.reload() 完整还原。 */
     fun buildRestoreFullPageScript(): String = callPlayerJs("restore")
 

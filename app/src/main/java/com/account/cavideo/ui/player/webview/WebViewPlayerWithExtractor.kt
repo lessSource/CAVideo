@@ -12,6 +12,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -31,10 +32,16 @@ import java.util.concurrent.atomic.AtomicReference
 
 private class CAPlayerJsBridge(
     private val onStatus: (String, String) -> Unit,
+    private val onEvent: (String, Double, Double, Boolean) -> Unit,
 ) {
     @JavascriptInterface
     fun onExtractStatus(status: String?, detail: String?) {
         onStatus(status.orEmpty(), detail.orEmpty())
+    }
+
+    @JavascriptInterface
+    fun onVideoEvent(event: String?, currentTime: Double, duration: Double, paused: Boolean) {
+        onEvent(event.orEmpty(), currentTime, duration, paused)
     }
 }
 
@@ -47,6 +54,7 @@ internal fun WebViewPlayerWithExtractor(
     reloadToken: Int,
     onWebViewBound: (WebView?) -> Unit,
     onExtractStatus: (String, String) -> Unit,
+    onVideoEvent: (String, Double, Double, Boolean) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -108,9 +116,12 @@ internal fun WebViewPlayerWithExtractor(
                     userAgentString = userAgent
                 }
                 addJavascriptInterface(
-                    CAPlayerJsBridge { status, detail ->
-                        post { onExtractStatus(status, detail) }
-                    },
+                    CAPlayerJsBridge(
+                        onStatus = { status, detail -> post { onExtractStatus(status, detail) } },
+                        onEvent = { event, currentTime, duration, paused ->
+                            post { onVideoEvent(event, currentTime, duration, paused) }
+                        },
+                    ),
                     "CAPlayerBridge",
                 )
                 webChromeClient = object : WebChromeClient() {
@@ -217,18 +228,22 @@ internal fun WebViewPlayerWithExtractor(
                     override fun onPageStarted(view: WebView?, startedUrl: String?, favicon: Bitmap?) {
                         super.onPageStarted(view, startedUrl, favicon)
                         pageSettledRef.set(false)
-                        if (extractFlagRef.get() && view != null) {
+                        if (view != null) {
                             injectPlayerJs(view, playerJsRef.get())
-                            view.evaluateJavascript(PlayerPlaybackLogic.buildAntiPopupShieldScript(), null)
+                            if (extractFlagRef.get()) {
+                                view.evaluateJavascript(PlayerPlaybackLogic.buildAntiPopupShieldScript(), null)
+                            }
                         }
                     }
 
                     override fun onPageCommitVisible(view: WebView?, commitUrl: String?) {
                         super.onPageCommitVisible(view, commitUrl)
-                        if (extractFlagRef.get() && view != null) {
+                        if (view != null) {
                             injectPlayerJs(view, playerJsRef.get())
-                            view.evaluateJavascript(PlayerPlaybackLogic.buildAntiPopupShieldScript(), null)
-                            view.evaluateJavascript(PlayerPlaybackLogic.buildPlayerTagExtractScript(), null)
+                            if (extractFlagRef.get()) {
+                                view.evaluateJavascript(PlayerPlaybackLogic.buildAntiPopupShieldScript(), null)
+                                view.evaluateJavascript(PlayerPlaybackLogic.buildPlayerTagExtractScript(), null)
+                            }
                         }
                     }
 
@@ -237,11 +252,26 @@ internal fun WebViewPlayerWithExtractor(
                         if (!finishedUrl.isNullOrBlank() && finishedUrl != "about:blank") {
                             pageSettledRef.set(true)
                         }
-                        if (extractFlagRef.get() && view != null) {
+                        if (view != null) {
                             injectPlayerJs(view, playerJsRef.get())
-                            view.evaluateJavascript(PlayerPlaybackLogic.buildAntiPopupShieldScript(), null)
-                            view.evaluateJavascript(PlayerPlaybackLogic.buildPlayerTagExtractScript(), null)
+                            if (extractFlagRef.get()) {
+                                view.evaluateJavascript(PlayerPlaybackLogic.buildAntiPopupShieldScript(), null)
+                                view.evaluateJavascript(PlayerPlaybackLogic.buildPlayerTagExtractScript(), null)
+                            }
                         }
+                    }
+
+                    override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                        // 渲染进程 OOM/崩溃时吞掉，避免连带杀掉整个 App。
+                        if (view != null) {
+                            destroyWebViewSafely(view)
+                            if (webViewRef === view) {
+                                webViewRef = null
+                                onWebViewBound(null)
+                            }
+                        }
+                        onExtractStatus("渲染崩溃", "网页渲染进程已退出，请重试或切换播放模式")
+                        return true
                     }
                 }
                 webViewRef = this
@@ -290,7 +320,10 @@ private fun loadPlayerJsAsset(context: Context): String =
 /** 注入 assets/player.js；脚本自身幂等，重复注入不会重复安装监听。 */
 private fun injectPlayerJs(webView: WebView, playerJs: String) {
     if (playerJs.isBlank()) return
-    runCatching { webView.evaluateJavascript(playerJs, null) }
+    runCatching {
+        webView.evaluateJavascript(playerJs, null)
+        webView.evaluateJavascript(PlayerPlaybackLogic.buildWatchVideoEventsScript(), null)
+    }
 }
 
 /**

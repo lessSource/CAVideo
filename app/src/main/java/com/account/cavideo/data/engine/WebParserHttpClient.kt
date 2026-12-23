@@ -44,6 +44,41 @@ object WebParserHttpClient {
         val rawUrl = (overrideUrl?.takeIf { it.isNotBlank() } ?: rule.url).trim()
         require(rawUrl.isNotEmpty()) { "规则请求地址为空" }
 
+        val effectiveUa = rule.userAgent.trim().ifBlank { userAgent }.ifBlank { AppSettings.DEFAULT_UA }
+        val headerMap = linkedMapOf<String, String>()
+        rule.headers.filter { it.enabled && it.key.isNotBlank() }.forEach { h ->
+            headerMap[h.key.trim()] = h.value
+        }
+
+        // 开启「需要 JS 渲染」时，用 WebView 执行页面脚本后再取 HTML（对齐 WorkBench Playwright）。
+        if (rule.executeJs) {
+            if (JsHtmlRenderer.appContext == null) {
+                throw IllegalStateException("规则需要 JS 渲染，但渲染器尚未就绪")
+            }
+            // POST 等带 body 的请求仍走 HTTP；JS 渲染目前覆盖页面抓取主路径（GET）。
+            val method = rule.method.uppercase().ifBlank { "GET" }
+            val useBody = method in setOf("POST", "PUT", "PATCH") && rule.paramPlacement != "query"
+            if (!useBody) {
+                val params = (overrideParams ?: rule.queryParams).filter { it.enabled && it.key.isNotBlank() }
+                val urlWithQuery = if (params.isNotEmpty()) {
+                    val parsed = rawUrl.toHttpUrlOrNull()
+                    if (parsed != null) {
+                        val builder = parsed.newBuilder()
+                        params.forEach { p -> builder.setQueryParameter(p.key.trim(), p.value) }
+                        builder.build().toString()
+                    } else rawUrl
+                } else rawUrl
+                return@withContext JsHtmlRenderer.fetch(
+                    JsHtmlRenderer.Request(
+                        url = urlWithQuery,
+                        userAgent = effectiveUa,
+                        waitSeconds = rule.waitSeconds,
+                        headers = headerMap,
+                    ),
+                )
+            }
+        }
+
         val params = (overrideParams ?: rule.queryParams).filter { it.enabled && it.key.isNotBlank() }
         val method = rule.method.uppercase().ifBlank { "GET" }
         val useBody = method in setOf("POST", "PUT", "PATCH") && rule.paramPlacement != "query"
@@ -61,7 +96,7 @@ object WebParserHttpClient {
 
         val reqBuilder = Request.Builder()
             .url(finalRequestUrl)
-            .header("User-Agent", userAgent.ifBlank { AppSettings.DEFAULT_UA })
+            .header("User-Agent", effectiveUa)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 

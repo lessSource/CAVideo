@@ -5,6 +5,8 @@ import com.account.cavideo.data.model.ActorItem
 import com.account.cavideo.data.model.EpisodeItem
 import com.account.cavideo.data.model.PlayerPageInfo
 import com.account.cavideo.data.model.VideoDetail
+import com.account.cavideo.data.model.VideoHomeCategoryState
+import com.account.cavideo.data.model.VideoHomeData
 import com.account.cavideo.data.model.VideoItem
 
 data class PlayerLaunchRequest(
@@ -20,6 +22,8 @@ data class PlayerLaunchRequest(
     val pageUrl: String = "",
     val playerPageRuleId: String = "",
     val isResolvingPlayerPage: Boolean = false,
+    /** 网页播放 / 播放页解析优先使用的 UA；空则回退全局自定义 UA。 */
+    val webUserAgent: String = "",
 )
 
 data class HomeUiState(
@@ -27,9 +31,13 @@ data class HomeUiState(
     val selectedGroupLabel: String = "",
     val selectedRuleId: String = "",
     val items: List<VideoItem> = emptyList(),
+    val videoHome: VideoHomeData? = null,
+    val categoryStates: Map<String, VideoHomeCategoryState> = emptyMap(),
     val currentPage: Int = 1,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
+    /** 普通列表模式是否还能上拉加载下一页 */
+    val canLoadMore: Boolean = false,
     val error: String? = null,
     val lastElapsedMs: Long = 0L,
 )

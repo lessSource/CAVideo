@@ -170,7 +170,7 @@ object HomeModelConverter {
         if (keys.any { it in makerMarkers }) return HomeSourceModel.MAKER_INFO
         if (role != RuleRole.VIDEO_DETAIL && keys.any { it in userMarkers }) return HomeSourceModel.USER_INFO
         return when (role) {
-            RuleRole.VIDEO_LIST, RuleRole.VIDEO_DETAIL, RuleRole.SEARCH -> HomeSourceModel.VIDEO_INFO
+            RuleRole.HOME, RuleRole.VIDEO_LIST, RuleRole.VIDEO_DETAIL, RuleRole.SEARCH -> HomeSourceModel.VIDEO_INFO
             RuleRole.USER_LIST, RuleRole.USER_DETAIL -> HomeSourceModel.USER_INFO
             RuleRole.MAKER_LIST, RuleRole.MAKER_DETAIL -> HomeSourceModel.MAKER_INFO
             // 名称无法判断角色的通用规则：输出字段里有视频信息特有字段时视为视频信息

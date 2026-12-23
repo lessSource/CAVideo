@@ -83,7 +83,7 @@ fun RuleTestScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text("规则测试", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    text = rule?.let { it.name + " · " + it.role.label + " · " + it.method } ?: "未选择规则",
+                    text = rule?.let { it.name + " · " + it.role.label + " · " + it.method + " · " + it.ruleMode.label + "类型" } ?: "未选择规则",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

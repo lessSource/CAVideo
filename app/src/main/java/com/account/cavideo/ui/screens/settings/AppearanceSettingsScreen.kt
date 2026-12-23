@@ -61,10 +61,12 @@ import com.account.cavideo.data.model.BackgroundKind
 import com.account.cavideo.data.model.BackgroundPage
 import com.account.cavideo.data.model.BackgroundPreset
 import com.account.cavideo.data.model.PageBackgroundConfig
+import com.account.cavideo.data.model.PlaceholderImageMode
 import com.account.cavideo.ui.components.PageBackgroundContainer
 import com.account.cavideo.ui.components.pageRootBackground
 import com.account.cavideo.ui.components.presetBrush
 import com.account.cavideo.ui.theme.AccentIndigo
+import com.account.cavideo.ui.components.rememberPlaceholderPainter
 import com.account.cavideo.ui.theme.LocalDarkTheme
 import com.account.cavideo.ui.viewmodel.MainViewModel
 import java.io.File
@@ -169,6 +171,26 @@ fun AppearanceSettingsScreen(
                             onClick = { viewModel.updateThemeMode(AppThemeMode.LIGHT) },
                         )
                     }
+                }
+
+                SheetGroup(title = "占位图", icon = Icons.Rounded.Image) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PlaceholderImageMode.entries.forEach { mode ->
+                            TargetChip(
+                                text = mode.label,
+                                selected = settings.placeholderImageMode == mode,
+                                onClick = { viewModel.updatePlaceholderImageMode(mode) },
+                            )
+                        }
+                    }
+                    Text(
+                        text = "自动：横向区域用横向占位图，纵向区域用纵向占位图",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 SheetGroup(title = "页面背景", icon = Icons.Rounded.Wallpaper) {
@@ -278,13 +300,17 @@ fun AppearanceSettingsScreen(
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                val placeholder = rememberPlaceholderPainter(portraitContainer = false)
                                 AsyncImage(
-                                    model = file,
+                                    model = file.takeIf { it.exists() },
                                     contentDescription = "当前背景",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .size(56.dp)
                                         .clip(RoundedCornerShape(12.dp)),
+                                    placeholder = placeholder,
+                                    error = placeholder,
+                                    fallback = placeholder,
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {

@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,8 +41,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
+import com.account.cavideo.data.model.AppRuleMode
 import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.ui.components.BouncyOverscrollBox
+import com.account.cavideo.ui.components.ImagePlaceholder
 import com.account.cavideo.ui.components.PosterVideoCard
 import com.account.cavideo.ui.components.StatusPill
 import com.account.cavideo.ui.components.pageRootBackground
@@ -58,6 +59,7 @@ fun UserProfileScreen(
     onOpenDetail: (VideoItem) -> Unit,
 ) {
     val state by viewModel.userProfileState.collectAsState()
+    val videoLayout = AppRuleMode.fromPrefix(state.groupLabel) == AppRuleMode.VIDEO
     val actor = state.actor
 
     Column(
@@ -121,9 +123,11 @@ fun UserProfileScreen(
                                         contentDescription = info.name,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
+                                        loading = { ImagePlaceholder(modifier = Modifier.fillMaxSize(), portraitContainer = false) },
+                                        error = { ImagePlaceholder(modifier = Modifier.fillMaxSize(), portraitContainer = false) },
                                     )
                                 } else {
-                                    Icon(Icons.Rounded.Person, contentDescription = null)
+                                    ImagePlaceholder(modifier = Modifier.fillMaxSize(), portraitContainer = false)
                                 }
                             }
                             Spacer(Modifier.width(14.dp))
@@ -243,6 +247,7 @@ fun UserProfileScreen(
                                     item = work,
                                     onClick = { onOpenDetail(work) },
                                     modifier = Modifier.weight(1f),
+                                    videoLayout = videoLayout,
                                 )
                             }
                             if (row.size == 1) Spacer(Modifier.weight(1f))

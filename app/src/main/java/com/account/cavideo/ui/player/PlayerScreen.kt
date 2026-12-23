@@ -122,6 +122,10 @@ fun PlayerScreen(
         )
     }
 
+    val pageUserAgent = remember(req.webUserAgent, settings.customUserAgent) {
+        req.webUserAgent.trim().ifBlank { settings.customUserAgent }
+    }
+
     val statusText = remember(activeEpisodeName, playbackMode, req.isResolvingPlayerPage, extractDetail) {
         PlayerPlaybackLogic.buildStatusText(
             episodeName = activeEpisodeName,
@@ -184,13 +188,9 @@ fun PlayerScreen(
         }
     }
 
+    // 退出时先返回，播放器与播放任务留到页面滑出后再释放。
+    // 若在这里清空 playerRequest，返回动画期间播放页会先变成「暂无播放任务」。
     val handleDirectExit: () -> Unit = {
-        releaseGsyPlayerSafely()
-        activeWebView?.let { wv ->
-            destroyWebViewSafely(wv)
-            activeWebView = null
-        }
-        viewModel.stopAndClosePlayer()
         onBack()
     }
 
@@ -202,7 +202,7 @@ fun PlayerScreen(
             releaseGsyPlayerSafely()
             viewModel.acquireNativePlayer(
                 url = effectiveUrl,
-                userAgent = settings.customUserAgent,
+                userAgent = pageUserAgent,
                 resumePositionMs = gsyPos,
                 speed = playbackSpeed,
             )
@@ -332,7 +332,7 @@ fun PlayerScreen(
                             videoItem = req.videoItem,
                             effectiveUrl = effectiveUrl,
                             referer = req.pageUrl,
-                            userAgent = settings.customUserAgent,
+                            userAgent = pageUserAgent,
                             activeEpisodeName = activeEpisodeName,
                             initialResumeMs = initialResumeMs,
                             playbackSpeed = playbackSpeed,
@@ -353,12 +353,28 @@ fun PlayerScreen(
                     } else {
                         WebViewPlayerWithExtractor(
                             url = effectiveUrl,
-                            userAgent = settings.customUserAgent,
+                            userAgent = pageUserAgent,
                             extractPlayerTag = playbackMode == PlaybackMode.WEB_EXTRACT,
                             reloadToken = webReloadToken,
                             onWebViewBound = { activeWebView = it },
                             onExtractStatus = { _, detail ->
                                 if (detail.isNotBlank()) extractDetail = detail
+                            },
+                            onVideoEvent = { event, currentTime, duration, _ ->
+                                if (event == "click") {
+                                    showLandscapeOverlay = true
+                                }
+                                val positionMs = (currentTime * 1000.0).toLong()
+                                val durationMs = (duration * 1000.0).toLong()
+                                if (durationMs > 0L && event in setOf("timeupdate", "pause", "ended", "seeked")) {
+                                    viewModel.updatePlayerProgress(
+                                        item = req.videoItem,
+                                        playUrl = req.playUrl,
+                                        episodeName = activeEpisodeName,
+                                        positionMs = positionMs,
+                                        durationMs = durationMs,
+                                    )
+                                }
                             },
                             modifier = Modifier.fillMaxSize(),
                         )

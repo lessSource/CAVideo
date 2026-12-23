@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.account.cavideo.data.model.AppRuleMode
 import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.data.model.WatchHistoryItem
 import com.account.cavideo.ui.components.EmptyStateCard
@@ -145,6 +146,7 @@ fun RecordScreen(
                                     onClick = { onOpenDetail(item.toVideoItem()) },
                                     progress = if (item.durationMs > 0L) item.progressFraction else null,
                                     onDelete = { viewModel.removeHistoryItem(item.id) },
+                                    videoLayout = AppRuleMode.fromPrefix(item.groupLabel) == AppRuleMode.VIDEO,
                                 )
                                 if (item.playUrl.isNotBlank()) {
                                     Text(
@@ -180,6 +182,7 @@ fun RecordScreen(
                             PosterVideoCard(
                                 item = fav.toVideoItem(),
                                 onClick = { onOpenDetail(fav.toVideoItem()) },
+                                videoLayout = AppRuleMode.fromPrefix(fav.groupLabel) == AppRuleMode.VIDEO,
                             )
                         }
                     }

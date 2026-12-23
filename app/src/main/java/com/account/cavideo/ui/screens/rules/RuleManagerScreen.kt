@@ -193,7 +193,7 @@ fun RuleManagerScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text("规则管理", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    "兼容 Vue WorkBench 网页解析规则",
+                    "兼容 Vue WorkBench 网页解析规则 · 按站点前缀自动区分视频 / 浏览类型",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -440,8 +440,8 @@ fun RuleManagerScreen(
             rule = target,
             initialJson = viewModel.exportSingleRuleJson(target),
             onDismiss = { editingRule = null },
-            onSaveBasic = { name, url, method, enabled, executeJs ->
-                viewModel.updateRuleDetails(target.id, name, url, method, enabled, executeJs)
+            onSaveBasic = { name, url, method, enabled, executeJs, userAgent ->
+                viewModel.updateRuleDetails(target.id, name, url, method, enabled, executeJs, userAgent)
                 editingRule = null
             },
             onSaveJson = { json ->

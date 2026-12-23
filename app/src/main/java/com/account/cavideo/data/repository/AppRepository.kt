@@ -5,8 +5,10 @@ import android.net.Uri
 import com.account.cavideo.data.model.AppSettings
 import com.account.cavideo.data.model.HomeDataSourceConfig
 import com.account.cavideo.data.model.PageBackgroundConfig
+import com.account.cavideo.data.model.AppRuleMode
 import com.account.cavideo.data.model.AppThemeMode
 import com.account.cavideo.data.model.FavoriteItem
+import com.account.cavideo.data.model.PlaceholderImageMode
 import com.account.cavideo.data.model.PreferredPlayerMode
 import com.account.cavideo.data.model.SavedWebParserRule
 import com.account.cavideo.data.model.WatchHistoryItem
@@ -98,6 +100,14 @@ class AppRepository(private val context: Context) {
         val theme = runCatching {
             AppThemeMode.valueOf(prefs.getString("theme_mode", AppThemeMode.DARK.name) ?: AppThemeMode.DARK.name)
         }.getOrDefault(AppThemeMode.DARK)
+        val ruleMode = runCatching {
+            AppRuleMode.valueOf(prefs.getString("rule_mode", AppRuleMode.VIDEO.name) ?: AppRuleMode.VIDEO.name)
+        }.getOrDefault(AppRuleMode.VIDEO)
+        val placeholderImageMode = runCatching {
+            PlaceholderImageMode.valueOf(
+                prefs.getString("placeholder_image_mode", PlaceholderImageMode.AUTO.name) ?: PlaceholderImageMode.AUTO.name
+            )
+        }.getOrDefault(PlaceholderImageMode.AUTO)
         val playerMode = runCatching {
             PreferredPlayerMode.valueOf(
                 prefs.getString("player_mode", PreferredPlayerMode.AUTO.name) ?: PreferredPlayerMode.AUTO.name
@@ -109,6 +119,8 @@ class AppRepository(private val context: Context) {
         val (globalBg, pageBgs) = loadBackgroundSettings()
         return AppSettings(
             themeMode = theme,
+            ruleMode = ruleMode,
+            placeholderImageMode = placeholderImageMode,
             preferredPlayerMode = playerMode,
             defaultPlaybackSpeed = speed,
             autoResumeProgress = autoResume,
@@ -126,6 +138,8 @@ class AppRepository(private val context: Context) {
     fun saveSettings(settings: AppSettings) {
         prefs.edit()
             .putString("theme_mode", settings.themeMode.name)
+            .putString("rule_mode", settings.ruleMode.name)
+            .putString("placeholder_image_mode", settings.placeholderImageMode.name)
             .putString("player_mode", settings.preferredPlayerMode.name)
             .putFloat("playback_speed", settings.defaultPlaybackSpeed)
             .putBoolean("auto_resume", settings.autoResumeProgress)

@@ -34,7 +34,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -63,11 +62,14 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
+import com.account.cavideo.data.model.AppRuleMode
 import com.account.cavideo.data.model.ActorItem
 import com.account.cavideo.data.model.EpisodeItem
 import com.account.cavideo.data.model.PlaySource
 import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.ui.components.ImageGalleryDialog
+import com.account.cavideo.ui.components.ImagePlaceholder
+import com.account.cavideo.ui.components.rememberPlaceholderPainter
 import com.account.cavideo.ui.components.PosterVideoCard
 import com.account.cavideo.ui.theme.AccentIndigo
 import com.account.cavideo.ui.theme.AccentRose
@@ -89,6 +91,7 @@ fun DetailScreen(
 
     val detail = detailState.detail
     val item = detail?.item ?: detailState.baseItem
+    val videoLayout = AppRuleMode.fromPrefix(item?.groupLabel) == AppRuleMode.VIDEO
     if (item == null) {
         Box(
             modifier = Modifier
@@ -476,14 +479,18 @@ fun DetailScreen(
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             if (actor.pic.isNotBlank()) {
+                                                val placeholder = rememberPlaceholderPainter(portraitContainer = false)
                                                 AsyncImage(
                                                     model = actorImgReq,
                                                     contentDescription = actor.name,
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
+                                                    placeholder = placeholder,
+                                                    error = placeholder,
+                                                    fallback = placeholder,
                                                 )
                                             } else {
-                                                Icon(Icons.Rounded.Person, contentDescription = null)
+                                                ImagePlaceholder(modifier = Modifier.fillMaxSize(), portraitContainer = false)
                                             }
                                         }
                                         Spacer(Modifier.height(6.dp))
@@ -534,11 +541,15 @@ fun DetailScreen(
                                             .background(MaterialTheme.colorScheme.surfaceVariant)
                                             .clickable { lightboxIndex = imgIndex },
                                     ) {
+                                        val placeholder = rememberPlaceholderPainter(portraitContainer = false)
                                         AsyncImage(
-                                            model = previewReq,
+                                            model = previewReq.takeIf { imgUrl.isNotBlank() },
                                             contentDescription = "剧照",
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
+                                            placeholder = placeholder,
+                                            error = placeholder,
+                                            fallback = placeholder,
                                         )
                                     }
                                 }
@@ -660,6 +671,7 @@ fun DetailScreen(
                                     item = work,
                                     onClick = { onOpenRelated(work) },
                                     modifier = Modifier.weight(1f),
+                                    videoLayout = videoLayout,
                                 )
                             }
                             if (row.size == 1) Spacer(Modifier.weight(1f))

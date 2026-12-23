@@ -19,8 +19,10 @@ import com.account.cavideo.data.engine.RuleImportMerger
 import com.account.cavideo.data.engine.RuleMapper
 import com.account.cavideo.ui.player.logic.PlayerPlaybackLogic
 import com.account.cavideo.data.engine.RuleUploadServer
+import com.account.cavideo.data.engine.VideoHomeParser
 import com.account.cavideo.data.engine.SearchRuleCapabilities
 import com.account.cavideo.data.engine.WebParserEngine
+import com.account.cavideo.data.engine.JsHtmlRenderer
 import com.account.cavideo.data.engine.WebParserHttpClient
 import com.account.cavideo.data.model.ActorItem
 import com.account.cavideo.data.model.RuleRole
@@ -29,18 +31,23 @@ import com.account.cavideo.data.model.HomeDataSourceConfig
 import com.account.cavideo.data.model.HomeDataSourceMode
 import com.account.cavideo.data.model.BackgroundPage
 import com.account.cavideo.data.model.PageBackgroundConfig
+import com.account.cavideo.data.model.AppRuleMode
 import com.account.cavideo.data.model.AppThemeMode
 import com.account.cavideo.data.model.EpisodeItem
 import com.account.cavideo.data.model.FavoriteItem
+import com.account.cavideo.data.model.PlaceholderImageMode
 import com.account.cavideo.data.model.PreferredPlayerMode
 import com.account.cavideo.data.model.SavedWebParserRule
 import com.account.cavideo.data.model.SiteRuleGroup
 import com.account.cavideo.data.model.VideoDetail
+import com.account.cavideo.data.model.VideoHomeCategoryState
+import com.account.cavideo.data.model.VideoHomeData
 import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.data.model.WatchHistoryItem
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -110,6 +117,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
     init {
+        JsHtmlRenderer.appContext = getApplication()
         loadInitialData()
     }
 
@@ -126,14 +134,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _watchHistory.value = loadedHist
             _searchHistory.value = loadedSearchHist
             applyRulesList(loadedRules, persist = false)
+            syncRuleMode(homeRuleMode())
 
             loadHomeFromConfig(page = 1, append = false)
         }
     }
 
+    /** 首页数据源对应的类型：规则数据源按该规则的站点前缀，接口或未配置时为视频类型 */
+    private fun homeRuleMode(): AppRuleMode {
+        val source = _settings.value.homeDataSource
+        if (source.mode != HomeDataSourceMode.RULE) return AppRuleMode.VIDEO
+        return _rules.value.firstOrNull { it.id == source.ruleId }?.ruleMode ?: AppRuleMode.VIDEO
+    }
+
+    private fun syncRuleMode(mode: AppRuleMode) {
+        if (_settings.value.ruleMode == mode) return
+        val updated = _settings.value.copy(ruleMode = mode)
+        _settings.value = updated
+        viewModelScope.launch(Dispatchers.IO) { repo.saveSettings(updated) }
+    }
+
     private fun applyRulesList(list: List<SavedWebParserRule>, persist: Boolean = true) {
+        val previousNames = _rules.value.associate { it.id to it.name }
         _rules.value = list
         _siteGroups.value = RuleMapper.groupRules(list)
+        if (list.associate { it.id to it.name } != previousNames) syncRuleMode(homeRuleMode())
         if (persist) {
             viewModelScope.launch(Dispatchers.IO) { repo.saveRules(list) }
         }
@@ -228,11 +253,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val categoryJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
+
+    private fun cancelCategoryJobs() {
+        categoryJobs.values.forEach { it.cancel() }
+        categoryJobs.clear()
+    }
+
     fun saveHomeDataSource(config: HomeDataSourceConfig) {
-        val updated = _settings.value.copy(homeDataSource = config)
+        val selectedRule = if (config.mode == HomeDataSourceMode.RULE) {
+            _rules.value.firstOrNull { it.id == config.ruleId }
+        } else {
+            null
+        }
+        if (config.mode == HomeDataSourceMode.RULE && (selectedRule == null || !selectedRule.isHomeRule)) {
+            showToast("首页数据源只支持后缀为 home 的规则")
+            return
+        }
+        cancelCategoryJobs()
+        val ruleMode = selectedRule?.ruleMode ?: AppRuleMode.VIDEO
+        val updated = _settings.value.copy(homeDataSource = config, ruleMode = ruleMode)
         _settings.value = updated
         viewModelScope.launch(Dispatchers.IO) { repo.saveSettings(updated) }
-        _homeState.update { it.copy(items = emptyList(), currentPage = 1, error = null) }
+        _homeState.update {
+            it.copy(items = emptyList(), videoHome = null, categoryStates = emptyMap(), currentPage = 1, error = null)
+        }
         loadHomeFromConfig(page = 1, append = false)
         showToast("首页数据源已保存")
     }
@@ -244,12 +289,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshHome() {
+        println("11111")
+        cancelCategoryJobs()
         loadHomeFromConfig(page = 1, append = false)
     }
 
     fun loadNextHomePage() {
         val state = _homeState.value
-        if (state.isLoading || state.isLoadingMore) return
+        if (state.isLoading || state.isLoadingMore || !state.canLoadMore) return
         if (!_settings.value.homeDataSource.isConfigured) return
         loadHomeFromConfig(page = state.currentPage + 1, append = true)
     }
@@ -259,7 +306,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (config.mode) {
             HomeDataSourceMode.NONE -> {
                 _homeState.update {
-                    it.copy(items = emptyList(), isLoading = false, isLoadingMore = false, error = null, currentPage = 1, needsConversion = false)
+                    it.copy(items = emptyList(), videoHome = null, categoryStates = emptyMap(), isLoading = false, isLoadingMore = false, error = null, currentPage = 1, needsConversion = false)
                 }
             }
             HomeDataSourceMode.RULE -> {
@@ -322,6 +369,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 return@launch
             }
+            if (!append) {
+                val videoHome = VideoHomeParser.parseFromRecords(result.records, result.finalUrl, rule, _rules.value)
+                if (videoHome != null) {
+                    applyVideoHome(videoHome, result.elapsedMs)
+                    return@launch
+                }
+            }
             // 转换由外部（首页数据源配置）传入：有保存的转换模型就按它转换，否则按原生视频信息读取
             val conversion = savedRuleConversion(rule.id)
             val mapped = HomeModelConverter.convert(
@@ -337,9 +391,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (append) it.copy(isLoadingMore = true, error = null)
                 else it.copy(isLoading = true, error = null)
             }
-            val result = runCatching { requestHomeApi(config, page) }
-            result.onSuccess { (items, elapsed) ->
-                applyHomeItems(items, page, append, elapsed, "接口请求成功，但没有解析到视频条目")
+            val result = runCatching {
+                val start = System.currentTimeMillis()
+                val (body, url) = withContext(Dispatchers.IO) { fetchHomeApiBody(config, page) }
+                val videoHome = if (!append) VideoHomeParser.parseFromJson(body, url, null, _rules.value) else null
+                if (videoHome != null) {
+                    Triple(videoHome, emptyList<VideoItem>(), System.currentTimeMillis() - start)
+                } else {
+                    val records = HomeApiParser.parseRawRecords(body, config.listPath)
+                    val items = HomeModelConverter.convert(records, savedApiConversion(), url, "", "自定义接口")
+                    if (items.isEmpty()) throw IllegalStateException("接口请求成功，但转换后没有得到视频信息")
+                    Triple(null, items, System.currentTimeMillis() - start)
+                }
+            }
+            result.onSuccess { (videoHome, items, elapsed) ->
+                if (videoHome != null) {
+                    applyVideoHome(videoHome, elapsed)
+                } else {
+                    applyHomeItems(items, page, append, elapsed, "接口请求成功，但没有解析到视频条目")
+                }
             }.onFailure { err ->
                 _homeState.update {
                     it.copy(isLoading = false, isLoadingMore = false, error = err.message ?: "接口请求失败")
@@ -348,11 +418,173 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun applyVideoHome(videoHome: VideoHomeData, elapsed: Long) {
+        _homeState.update { state ->
+            state.copy(
+                items = emptyList(),
+                videoHome = videoHome,
+                categoryStates = emptyMap(),
+                currentPage = 1,
+                isLoading = false,
+                isLoadingMore = false,
+                lastElapsedMs = elapsed,
+                error = null,
+            )
+        }
+    }
+
+    /** 加载分类第 1 页：首次进入、切换筛选或下拉刷新 */
+    fun loadVideoHomeCategory(categoryName: String, force: Boolean = false, isRefresh: Boolean = false) {
+        val videoHome = _homeState.value.videoHome ?: return
+        val category = videoHome.categories.firstOrNull { it.name == categoryName } ?: return
+        val filterConfig = videoHome.filterFor(category.name)
+        val existing = _homeState.value.categoryStates[category.name]
+        val selectedFilters = existing?.selectedFilters.orEmpty()
+        val targetUrl = VideoHomeParser.buildFilterUrl(videoHome.baseUrl, category, filterConfig, selectedFilters)
+        if (!force && existing != null && existing.hasLoaded && existing.activeUrl == targetUrl && existing.error == null) {
+            return
+        }
+        if (targetUrl.isBlank()) {
+            updateCategoryState(category.name) {
+                it.copy(
+                    items = category.works, activeUrl = "", isLoading = false, isRefreshing = false,
+                    isLoadingMore = false, hasLoaded = true, error = null, currentPage = 1, canLoadMore = false,
+                )
+            }
+            return
+        }
+        val homeRule = _rules.value.firstOrNull { it.id == _settings.value.homeDataSource.ruleId }
+        val targetRule = VideoHomeParser.resolveCategoryRule(category, homeRule, _rules.value)
+        if (targetRule == null) {
+            updateCategoryState(category.name) {
+                it.copy(isLoading = false, isRefreshing = false, hasLoaded = true, error = "未找到可用的解析规则")
+            }
+            return
+        }
+        categoryJobs[category.name]?.cancel()
+        val ua = _settings.value.customUserAgent
+        categoryJobs[category.name] = viewModelScope.launch {
+            updateCategoryState(category.name) { prev ->
+                prev.copy(
+                    items = if (prev.hasLoaded) prev.items else category.works,
+                    activeUrl = targetUrl,
+                    isLoading = !isRefresh,
+                    isRefreshing = isRefresh,
+                    isLoadingMore = false,
+                    error = null,
+                )
+            }
+            val result = WebParserHttpClient.runRule(
+                rule = targetRule,
+                overrideUrl = targetUrl,
+                overrideParams = emptyList(),
+                userAgent = ua,
+            )
+            if (result.error != null) {
+                updateCategoryState(category.name) {
+                    it.copy(isLoading = false, isRefreshing = false, hasLoaded = true, error = result.error)
+                }
+                return@launch
+            }
+            val mapped = mapCategoryRecords(result.records, targetRule, result.finalUrl)
+            updateCategoryState(category.name) {
+                it.copy(
+                    items = mapped,
+                    activeUrl = targetUrl,
+                    isLoading = false,
+                    isRefreshing = false,
+                    hasLoaded = true,
+                    currentPage = 1,
+                    canLoadMore = mapped.isNotEmpty(),
+                    error = if (mapped.isEmpty()) "当前分类暂无内容" else null,
+                )
+            }
+        }
+    }
+
+    /** 上拉加载分类下一页，直到返回为空或没有新增 */
+    fun loadNextVideoHomeCategoryPage(categoryName: String) {
+        val videoHome = _homeState.value.videoHome ?: return
+        val category = videoHome.categories.firstOrNull { it.name == categoryName } ?: return
+        val state = _homeState.value.categoryStates[category.name] ?: return
+        if (!state.canLoadMore || state.isLoading || state.isRefreshing || state.isLoadingMore) return
+        val nextPage = state.currentPage + 1
+        val targetUrl = VideoHomeParser.buildFilterUrl(
+            videoHome.baseUrl, category, videoHome.filterFor(category.name), state.selectedFilters, nextPage,
+        )
+        val homeRule = _rules.value.firstOrNull { it.id == _settings.value.homeDataSource.ruleId }
+        val targetRule = VideoHomeParser.resolveCategoryRule(category, homeRule, _rules.value) ?: return
+        if (targetUrl.isBlank()) return
+        val ua = _settings.value.customUserAgent
+        categoryJobs[category.name]?.cancel()
+        categoryJobs[category.name] = viewModelScope.launch {
+            updateCategoryState(category.name) { it.copy(isLoadingMore = true) }
+            val result = WebParserHttpClient.runRule(
+                rule = targetRule,
+                overrideUrl = targetUrl,
+                overrideParams = emptyList(),
+                userAgent = ua,
+            )
+            if (result.error != null) {
+                // 加载更多失败：保留已有列表
+                updateCategoryState(category.name) { it.copy(isLoadingMore = false) }
+                return@launch
+            }
+            val mapped = mapCategoryRecords(result.records, targetRule, result.finalUrl)
+            updateCategoryState(category.name) { prev ->
+                val seen = prev.items.mapTo(HashSet()) { it.url.ifBlank { it.id } }
+                val added = mapped.filter { seen.add(it.url.ifBlank { it.id }) }
+                prev.copy(
+                    items = prev.items + added,
+                    currentPage = nextPage,
+                    isLoadingMore = false,
+                    canLoadMore = mapped.isNotEmpty() && added.isNotEmpty(),
+                )
+            }
+        }
+    }
+
+    private fun mapCategoryRecords(
+        records: List<Map<String, Any?>>,
+        rule: SavedWebParserRule,
+        finalUrl: String,
+    ): List<VideoItem> {
+        val mapped = records.mapNotNull { RuleMapper.mapRecordToVideoItem(it, rule, finalUrl) }
+        if (mapped.isNotEmpty()) return mapped
+        val nested = VideoHomeParser.parseFromRecords(records, finalUrl, rule, _rules.value) ?: return mapped
+        return (nested.hot + nested.categories.flatMap { it.works }).distinctBy { it.id }
+    }
+
+    fun selectVideoHomeFilter(categoryName: String, paramKey: String, optionId: String) {
+        updateCategoryState(categoryName) { prev ->
+            val next = prev.selectedFilters.toMutableMap()
+            val trimmed = optionId.trim()
+            if (trimmed.isEmpty() || next[paramKey] == trimmed) {
+                next.remove(paramKey)
+            } else {
+                next[paramKey] = trimmed
+            }
+            prev.copy(selectedFilters = next)
+        }
+        loadVideoHomeCategory(categoryName, force = true)
+    }
+
+    private fun updateCategoryState(categoryName: String, transform: (VideoHomeCategoryState) -> VideoHomeCategoryState) {
+        _homeState.update { state ->
+            val current = state.categoryStates[categoryName] ?: VideoHomeCategoryState()
+            state.copy(categoryStates = state.categoryStates + (categoryName to transform(current)))
+        }
+    }
+
     private fun applyHomeItems(mapped: List<VideoItem>, page: Int, append: Boolean, elapsed: Long, emptyMessage: String) {
         _homeState.update { state ->
             val merged = if (append) (state.items + mapped).distinctBy { it.id } else mapped
+            val added = merged.size - state.items.size
             state.copy(
                 items = merged,
+                canLoadMore = if (append) mapped.isNotEmpty() && added > 0 else merged.isNotEmpty(),
+                videoHome = if (append) state.videoHome else null,
+                categoryStates = if (append) state.categoryStates else emptyMap(),
                 currentPage = if (mapped.isNotEmpty()) page else state.currentPage,
                 isLoading = false,
                 isLoadingMore = false,
@@ -369,12 +601,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 HomeDataSourceMode.RULE -> {
                     val rule = _rules.value.firstOrNull { it.id == config.ruleId }
                         ?: throw IllegalArgumentException("请选择一条规则")
+                    require(rule.isHomeRule) { "首页数据源只支持后缀为 home 的规则" }
                     val (reqUrl, reqParams) = RuleMapper.buildPagedRequest(rule, 1)
                     val result = WebParserHttpClient.runRule(rule, reqUrl, reqParams, _settings.value.customUserAgent)
                     if (result.error != null) throw IllegalStateException(result.error)
-                    val mapped = result.records.mapNotNull { RuleMapper.mapRecordToVideoItem(it, rule, result.finalUrl) }
-                    if (mapped.isEmpty()) throw IllegalStateException("规则请求成功，但没有解析到视频条目")
-                    mapped.size
+                    val videoHome = VideoHomeParser.parseFromRecords(result.records, result.finalUrl, rule, _rules.value)
+                    if (videoHome != null) {
+                        val count = videoHome.hot.size + videoHome.categories.sumOf { it.works.size }
+                        if (count > 0) count else videoHome.categories.size
+                    } else {
+                        val mapped = result.records.mapNotNull { RuleMapper.mapRecordToVideoItem(it, rule, result.finalUrl) }
+                        if (mapped.isEmpty()) throw IllegalStateException("规则请求成功，但没有解析到视频条目")
+                        mapped.size
+                    }
                 }
                 HomeDataSourceMode.API -> {
                     require(config.apiUrl.isNotBlank()) { "请填写接口地址" }
@@ -395,9 +634,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val (body, url) = fetchHomeApiBody(config, 1)
         return Triple(url, body, HomeApiParser.parseRawRecords(body, config.listPath))
     }
-
-    private suspend fun requestHomeApi(config: HomeDataSourceConfig, page: Int): Pair<List<VideoItem>, Long> =
-        requestHomeApi(config, page, savedApiConversion())
 
     private fun fetchHomeApiBody(config: HomeDataSourceConfig, page: Int): Pair<String, String> {
         val url = config.apiUrl.trim().replace("{page}", page.toString())
@@ -458,17 +694,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: kotlinx.coroutines.Job? = null
     private var searchSerial = 0
 
-    /** 当前搜索范围对应的规则。选中单条规则时就是它；分组或全部时取各组的搜索规则。 */
+    /** 当前搜索范围对应的规则。选中单条规则时就是它；分组或全部时取各组的搜索规则（排除首页 home 规则）。 */
     fun searchScopeRules(scope: SearchUiState = _searchState.value): List<SavedWebParserRule> {
-        val enabled = _rules.value.filter { it.enabled }
+        val enabled = _rules.value.filter { it.enabled && !it.isHomeRule }
         val allGroups = _siteGroups.value
         return when {
             scope.searchRuleId.isNotBlank() -> enabled.filter { it.id == scope.searchRuleId }
             scope.searchGroupLabel.isNotBlank() -> {
                 val group = allGroups.firstOrNull { it.label == scope.searchGroupLabel }
-                listOfNotNull(group?.searchRule ?: group?.rules?.firstOrNull { it.enabled && it.isListCapable })
+                listOfNotNull(
+                    group?.searchRule?.takeIf { !it.isHomeRule }
+                        ?: group?.rules?.firstOrNull { it.enabled && !it.isHomeRule && it.isListCapable },
+                )
             }
-            else -> allGroups.mapNotNull { it.searchRule }.ifEmpty { enabled.filter { it.isListCapable } }
+            else -> allGroups.mapNotNull { it.searchRule?.takeIf { r -> !r.isHomeRule } }
+                .ifEmpty { enabled.filter { it.isListCapable } }
         }
     }
 
@@ -478,7 +718,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         searchJob?.cancel()
         searchSerial++
         val single = ruleId.isNotBlank()
-        val rule = if (single) _rules.value.firstOrNull { it.id == ruleId } else null
+        val rule = if (single) _rules.value.firstOrNull { it.id == ruleId && !it.isHomeRule } else null
+        if (single && rule == null) return
         val keepKeyword = rule == null || SearchRuleCapabilities.hasSearchField(rule)
         _searchState.value = current.copy(
             searchAllSources = all,
@@ -492,6 +733,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             currentPage = 1,
             canLoadMore = false,
             hasLoaded = false,
+        )
+        syncRuleMode(
+            when {
+                rule != null -> rule.ruleMode
+                groupLabel.isNotBlank() -> AppRuleMode.fromPrefix(groupLabel)
+                else -> AppRuleMode.VIDEO
+            },
         )
         if (rule != null && !SearchRuleCapabilities.hasSearchField(rule)) {
             loadSearchPage(page = 1, append = false)
@@ -702,9 +950,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var detailJob: Job? = null
     private var detailHistoryJob: Job? = null
 
+
+    private fun absoluteRuleUrl(raw: String, fallbackBase: String): String {
+        val value = raw.trim()
+        if (value.isEmpty()) return value
+        if (value.startsWith("http://", true) || value.startsWith("https://", true) || value.startsWith("magnet:", true)) {
+            return value
+        }
+        return WebParserEngine.resolveUrl(value, fallbackBase)
+    }
+
+    private fun ruleRequestUa(rule: SavedWebParserRule): String =
+        rule.userAgent.trim().ifBlank { _settings.value.customUserAgent }
+
     fun openVideoDetail(item: VideoItem, explicitDetailRuleId: String? = null) {
         detailJob?.cancel()
         detailHistoryJob?.cancel()
+        syncRuleMode(AppRuleMode.fromPrefix(item.groupLabel))
         val group = _siteGroups.value.firstOrNull { it.label == item.groupLabel }
         val detailRule = explicitDetailRuleId?.let { id -> _rules.value.firstOrNull { it.id == id } }
             ?: group?.detailRule
@@ -731,10 +993,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun fetchVideoDetail(item: VideoItem, detailRule: SavedWebParserRule) {
         detailJob?.cancel()
         detailJob = viewModelScope.launch {
+            val detailUrl = absoluteRuleUrl(item.url, detailRule.url)
             val res = WebParserHttpClient.runRule(
                 rule = detailRule,
-                overrideUrl = item.url,
-                userAgent = _settings.value.customUserAgent,
+                overrideUrl = detailUrl,
+                userAgent = ruleRequestUa(detailRule),
             )
             if (res.error != null) {
                 _detailState.update {
@@ -779,13 +1042,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     private fun resolvePlayerPage(pageUrl: String, rule: SavedWebParserRule, episodeNameHint: String = "") {
         playerPageJob?.cancel()
-        _playerRequest.update { it?.copy(isResolvingPlayerPage = true, pageUrl = pageUrl, playerPageRuleId = rule.id) }
+        _playerRequest.update { it?.copy(isResolvingPlayerPage = true, pageUrl = pageUrl, playerPageRuleId = rule.id, webUserAgent = ruleRequestUa(rule)) }
         playerPageJob = viewModelScope.launch {
             val res = runCatching {
                 WebParserHttpClient.runRule(
                     rule = rule,
-                    overrideUrl = pageUrl,
-                    userAgent = _settings.value.customUserAgent,
+                    overrideUrl = absoluteRuleUrl(pageUrl, rule.url),
+                    userAgent = ruleRequestUa(rule),
                 )
             }.getOrNull()
             val record = if (res == null || res.error != null) null else res.records.firstOrNull()
@@ -952,6 +1215,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             episodeName = episodeName,
             previousIndex = currentIndex,
         )
+        val playerRule = if (playUrl.isNotBlank() && !RuleMapper.isDirectMediaUrl(playUrl)) {
+            RuleMapper.findPlayerPageRule(_rules.value, item.groupLabel)
+        } else null
         _playerRequest.value = PlayerLaunchRequest(
             videoItem = item,
             playUrl = playUrl,
@@ -960,14 +1226,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             currentEpisodeIndex = resolvedInitialIndex,
             resumePositionMs = resumePos,
             pageUrl = initialPageUrl,
+            playerPageRuleId = playerRule?.id.orEmpty(),
+            webUserAgent = playerRule?.let { ruleRequestUa(it) }.orEmpty(),
         )
         recordHistoryEntry(item, playUrl = playUrl, episodeName = episodeName)
         playerPageJob?.cancel()
         // 点击某一集进入播放：同站点组有启用的播放页规则时，用它解析当前集页面。
         // 已经是直链（历史记录续播等）时保持原有流程。
-        if (playUrl.isNotBlank() && !RuleMapper.isDirectMediaUrl(playUrl)) {
-            val rule = RuleMapper.findPlayerPageRule(_rules.value, item.groupLabel)
-            if (rule != null) resolvePlayerPage(playUrl, rule, episodeName)
+        if (playerRule != null) {
+            resolvePlayerPage(playUrl, playerRule, episodeName)
         }
     }
 
@@ -1411,6 +1678,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         method: String,
         enabled: Boolean,
         executeJs: Boolean,
+        userAgent: String,
     ) {
         val updated = _rules.value.map {
             if (it.id == ruleId) {
@@ -1420,6 +1688,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     method = method.uppercase().ifBlank { it.method },
                     enabled = enabled,
                     executeJs = executeJs,
+                    userAgent = userAgent.trim(),
                     updatedAt = System.currentTimeMillis(),
                 )
             } else it
@@ -1464,6 +1733,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openRuleTest(ruleId: String) {
         val rule = _rules.value.firstOrNull { it.id == ruleId } ?: return
+        syncRuleMode(rule.ruleMode)
         _ruleTestState.value = RuleTestUiState(
             ruleId = rule.id,
             customUrl = rule.url,
@@ -1491,6 +1761,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ==================== Settings ====================
+
+    fun updatePlaceholderImageMode(mode: PlaceholderImageMode) {
+        val updated = _settings.value.copy(placeholderImageMode = mode)
+        _settings.value = updated
+        repo.saveSettings(updated)
+    }
 
     fun updateThemeMode(mode: AppThemeMode) {
         val updated = _settings.value.copy(themeMode = mode)

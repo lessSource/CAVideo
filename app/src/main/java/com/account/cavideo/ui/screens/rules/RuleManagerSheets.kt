@@ -120,7 +120,7 @@ internal fun RuleEditSheet(
     rule: SavedWebParserRule,
     initialJson: String,
     onDismiss: () -> Unit,
-    onSaveBasic: (String, String, String, Boolean, Boolean) -> Unit,
+    onSaveBasic: (String, String, String, Boolean, Boolean, String) -> Unit,
     onSaveJson: (String) -> Result<Unit>,
     onCopyJson: (String) -> Unit,
     previewJson: (String) -> Result<Int>,
@@ -131,6 +131,7 @@ internal fun RuleEditSheet(
     var method by remember(rule.id) { mutableStateOf(rule.method.uppercase()) }
     var enabled by remember(rule.id) { mutableStateOf(rule.enabled) }
     var executeJs by remember(rule.id) { mutableStateOf(rule.executeJs) }
+    var userAgent by remember(rule.id) { mutableStateOf(rule.userAgent) }
     var json by remember(rule.id) { mutableStateOf(initialJson) }
     var jsonMessage by remember(rule.id) { mutableStateOf("") }
 
@@ -179,7 +180,16 @@ internal fun RuleEditSheet(
                     }
                 }
                 ToggleRow("启用规则", "停用后不会出现在发现和搜索中", enabled) { enabled = it }
-                ToggleRow("需要 JS 渲染", "仅作标记，列表抓取仍按当前请求方式执行", executeJs) { executeJs = it }
+                ToggleRow("需要 JS 渲染", "开启后用内置浏览器执行页面脚本再提取（较慢）", executeJs) { executeJs = it }
+                OutlinedTextField(
+                    value = userAgent,
+                    onValueChange = { userAgent = it },
+                    label = { Text("请求 UA") },
+                    placeholder = { Text("留空则使用播放器设置里的全局 UA") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    maxLines = 4,
+                )
 
                 Text("完整 JSON", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(
@@ -217,7 +227,7 @@ internal fun RuleEditSheet(
                 SheetCapsule(
                     text = "保存基础信息",
                     filled = true,
-                    onClick = { onSaveBasic(name, url, method, enabled, executeJs) },
+                    onClick = { onSaveBasic(name, url, method, enabled, executeJs, userAgent) },
                 )
             }
         }

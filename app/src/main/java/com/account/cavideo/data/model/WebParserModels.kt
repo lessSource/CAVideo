@@ -286,6 +286,7 @@ data class ParseTree(
 }
 
 enum class RuleRole(val label: String) {
+    HOME("首页"),
     VIDEO_LIST("视频列表"),
     VIDEO_DETAIL("视频详情"),
     SEARCH("搜索"),
@@ -309,11 +310,18 @@ data class SavedWebParserRule(
     val paramPlacement: String = "query", // query | body
     val queryParams: List<RequestParam> = emptyList(),
     val headers: List<RequestParam> = emptyList(),
+    val userAgent: String = "",
     val executeJs: Boolean = false,
     val waitSeconds: Int = 10,
     val enabled: Boolean = true,
     val tree: ParseTree,
 ) {
+    val isHomeRule: Boolean
+        get() = name.trim().lowercase().let { it.endsWith("-home") || it.endsWith("home") }
+
+    val ruleMode: AppRuleMode
+        get() = AppRuleMode.fromPrefix(groupLabel)
+
     val groupLabel: String
         get() {
             val idx = name.indexOf('-')
@@ -326,6 +334,7 @@ data class SavedWebParserRule(
         get() {
             val lower = name.lowercase()
             return when {
+                isHomeRule -> RuleRole.HOME
                 lower.contains("search") || name.contains("搜索") -> RuleRole.SEARCH
                 lower.contains("video-detail") || lower.contains("视频详情") -> RuleRole.VIDEO_DETAIL
                 lower.contains("video-list") || lower.contains("视频列表") -> RuleRole.VIDEO_LIST
@@ -364,6 +373,7 @@ data class SavedWebParserRule(
         put("paramPlacement", paramPlacement)
         put("queryParams", JSONArray(queryParams.map { it.toJson() }))
         put("headers", JSONArray(headers.map { it.toJson() }))
+        put("userAgent", userAgent)
         put("executeJs", executeJs)
         put("waitSeconds", waitSeconds)
         put("enabled", enabled)
@@ -412,6 +422,7 @@ data class SavedWebParserRule(
                 paramPlacement = placement,
                 queryParams = qParams,
                 headers = hdrs,
+                userAgent = obj.optString("userAgent", "").trim(),
                 executeJs = obj.optBoolean("executeJs", false),
                 waitSeconds = obj.optInt("waitSeconds", 10),
                 enabled = obj.optBoolean("enabled", true),

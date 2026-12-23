@@ -54,6 +54,7 @@ fun PosterVideoCard(
     aspectRatio: Float = 0f,
     progress: Float? = null,
     onDelete: (() -> Unit)? = null,
+    videoLayout: Boolean = false,
 ) {
     var previewVisible by remember { mutableStateOf(false) }
     val dark = LocalDarkTheme.current
@@ -77,9 +78,10 @@ fun PosterVideoCard(
                 .clip(RoundedCornerShape(6.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
+            val fixedRatio = if (videoLayout) 3f / 4f else aspectRatio
             val imageModifier = Modifier
                 .fillMaxWidth()
-                .then(if (aspectRatio > 0f) Modifier.aspectRatio(aspectRatio) else Modifier)
+                .then(if (fixedRatio > 0f) Modifier.aspectRatio(fixedRatio) else Modifier)
                 .combinedClickable(
                     onClick = {
                         if (item.pic.isNotBlank()) previewVisible = true else onClick()
@@ -88,38 +90,20 @@ fun PosterVideoCard(
                         if (item.pic.isNotBlank()) previewVisible = true
                     },
                 )
+            val placeholderModifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(3f / 4f)
             if (item.pic.isNotBlank()) {
                 SubcomposeAsyncImage(
                     model = item.pic,
                     contentDescription = item.name,
-                    contentScale = ContentScale.FillWidth,
+                    contentScale = if (videoLayout) ContentScale.Crop else ContentScale.FillWidth,
                     modifier = imageModifier,
-                    loading = {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(16f / 9f)
-                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                        )
-                    },
-                    error = {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(16f / 9f),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("暂无封面", color = mutedColor, fontSize = 12.sp)
-                        }
-                    },
+                    loading = { ImagePlaceholder(modifier = placeholderModifier, portraitContainer = true) },
+                    error = { ImagePlaceholder(modifier = placeholderModifier, portraitContainer = true) },
                 )
             } else {
-                Box(
-                    modifier = imageModifier.aspectRatio(16f / 9f),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("暂无封面", color = mutedColor, fontSize = 12.sp)
-                }
+                ImagePlaceholder(modifier = placeholderModifier, portraitContainer = true)
             }
 
             if (item.date.isNotBlank()) {
@@ -128,7 +112,7 @@ fun PosterVideoCard(
             if (item.type.isNotBlank()) {
                 VueCorner(item.type, Alignment.TopEnd, background = Color(0xFFB36400))
             }
-            if (item.name.isNotBlank()) {
+            if (!videoLayout && item.name.isNotBlank()) {
                 VueCorner(
                     item.name,
                     Alignment.BottomStart,
@@ -160,6 +144,19 @@ fun PosterVideoCard(
                     )
                 }
             }
+        }
+
+        if (videoLayout) {
+            Text(
+                text = item.name,
+                color = textColor,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                minLines = 1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
 
         if (progress != null && progress > 0f) {

@@ -8,6 +8,32 @@ enum class AppThemeMode(val label: String) {
     DARK("深色模式"),
 }
 
+enum class AppRuleMode(val label: String) {
+    VIDEO("视频"),
+    BROWSE("浏览");
+
+    companion object {
+        /** 使用浏览布局的站点前缀（规则名第一个 - 之前的部分，小写），例如 "xxx"；其余站点默认视频类型 */
+        val BROWSE_PREFIXES: Set<String> = setOf("vip", "whats")
+
+        fun fromPrefix(prefix: String?): AppRuleMode {
+            val key = prefix?.trim()?.lowercase().orEmpty()
+            return if (key.isNotEmpty() && key in BROWSE_PREFIXES) BROWSE else VIDEO
+        }
+
+        fun fromRuleName(ruleName: String?): AppRuleMode {
+            val name = ruleName?.trim().orEmpty()
+            return fromPrefix(if ('-' in name) name.substringBefore('-') else name)
+        }
+    }
+}
+
+enum class PlaceholderImageMode(val label: String) {
+    AUTO("自动"),
+    LANDSCAPE("横向"),
+    PORTRAIT("纵向"),
+}
+
 enum class PreferredPlayerMode(val label: String) {
     AUTO("智能识别"),
     NATIVE("优先原生播放器"),
@@ -121,6 +147,8 @@ data class PageBackgroundConfig(
 
 data class AppSettings(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val ruleMode: AppRuleMode = AppRuleMode.VIDEO,
+    val placeholderImageMode: PlaceholderImageMode = PlaceholderImageMode.AUTO,
     val preferredPlayerMode: PreferredPlayerMode = PreferredPlayerMode.AUTO,
     val defaultPlaybackSpeed: Float = 1.0f,
     val autoResumeProgress: Boolean = true,
