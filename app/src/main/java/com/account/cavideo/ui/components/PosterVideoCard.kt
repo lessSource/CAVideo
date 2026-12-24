@@ -51,15 +51,15 @@ fun PosterVideoCard(
     item: VideoItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    aspectRatio: Float = 0f,
+    aspectRatio: Float = 16f / 9f,
     progress: Float? = null,
     onDelete: (() -> Unit)? = null,
     videoLayout: Boolean = false,
 ) {
     var previewVisible by remember { mutableStateOf(false) }
     val dark = LocalDarkTheme.current
-    val cardColor = if (dark) Color(0xFF151922) else Color(0xFFFCFCFD)
-    val borderColor = if (dark) Color(0xFF2A3140) else Color(0xFFE3E7EF)
+    val cardColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    val borderColor = if (dark) Color(0xFF2A3140).copy(alpha = 0.3f) else Color(0xFFE3E7EF).copy(alpha = 0.3f)
     val textColor = if (dark) Color(0xFFE8EBF2) else Color(0xFF1B2330)
     val mutedColor = if (dark) Color(0xFF97A0B2) else Color(0xFF6C7585)
 
@@ -81,7 +81,7 @@ fun PosterVideoCard(
             val fixedRatio = if (videoLayout) 3f / 4f else aspectRatio
             val imageModifier = Modifier
                 .fillMaxWidth()
-                .then(if (fixedRatio > 0f) Modifier.aspectRatio(fixedRatio) else Modifier)
+                .then(if (videoLayout) Modifier.aspectRatio(fixedRatio) else Modifier)
                 .combinedClickable(
                     onClick = {
                         if (item.pic.isNotBlank()) previewVisible = true else onClick()
@@ -92,7 +92,7 @@ fun PosterVideoCard(
                 )
             val placeholderModifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(3f / 4f)
+                .aspectRatio(fixedRatio)
             if (item.pic.isNotBlank()) {
                 SubcomposeAsyncImage(
                     model = item.pic,
@@ -183,7 +183,7 @@ fun PosterVideoCard(
                 color = textColor,
                 fontSize = 12.sp,
                 lineHeight = 17.4.sp,
-                maxLines = 3,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 4.dp),
             )
@@ -198,6 +198,21 @@ fun PosterVideoCard(
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
+        if (item.actor.isNotBlank()) {
+            Text(
+                text = item.actor,
+                color = textColor,
+                fontSize = 12.sp,
+                lineHeight = 17.4.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color.Black.copy(alpha = 0.4f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+
     }
 
     if (previewVisible) {

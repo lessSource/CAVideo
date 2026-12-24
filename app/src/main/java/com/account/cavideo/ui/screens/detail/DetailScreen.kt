@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -91,6 +92,9 @@ fun DetailScreen(
 
     val detail = detailState.detail
     val item = detail?.item ?: detailState.baseItem
+    val actors = remember(detail?.actors) {
+        detail?.actors?.distinctBy { it.url.ifBlank { it.name } }.orEmpty()
+    }
     val videoLayout = AppRuleMode.fromPrefix(item?.groupLabel) == AppRuleMode.VIDEO
     if (item == null) {
         Box(
@@ -100,9 +104,16 @@ fun DetailScreen(
                 .statusBarsPadding(),
             contentAlignment = Alignment.Center,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text("未选择视频", style = MaterialTheme.typography.titleMedium)
-                OutlinedButton(onClick = onBack, modifier = Modifier.height(48.dp), shape = RoundedCornerShape(14.dp)) {
+                OutlinedButton(
+                    onClick = onBack,
+                    modifier = Modifier.height(48.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
                     Text("返回")
                 }
             }
@@ -150,7 +161,8 @@ fun DetailScreen(
     val resumePlay: () -> Unit = {
         val h = watched
         val eps = detail?.episodes.orEmpty()
-        val idx = if (h != null) eps.indexOfFirst { it.name == h.episodeName && it.url == h.playUrl } else -1
+        val idx =
+            if (h != null) eps.indexOfFirst { it.name == h.episodeName && it.url == h.playUrl } else -1
         if (h != null && idx >= 0) {
             onPlay(item, eps[idx].url, eps[idx].name, eps, idx)
         } else if (h != null && h.playUrl.isNotBlank() && eps.isEmpty()) {
@@ -165,8 +177,13 @@ fun DetailScreen(
             .fillMaxSize()
             .pageRootBackground(),
     ) {
-        BouncyOverscrollBox(modifier = Modifier.fillMaxSize().padding(bottom = 76.dp).navigationBarsPadding()) {
-        LazyColumn(
+        BouncyOverscrollBox(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 76.dp)
+                .navigationBarsPadding()
+        ) {
+            LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
@@ -194,7 +211,10 @@ fun DetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
                                 Text(
                                     text = "正在加载详情…",
                                     style = MaterialTheme.typography.bodySmall,
@@ -233,12 +253,17 @@ fun DetailScreen(
                             DetailSectionTitle("影片信息")
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 detail.extraMeta.forEach { (label, value) ->
-                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
                                         Text(
                                             text = label,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.width(76.dp).padding(top = 2.dp),
+                                            modifier = Modifier
+                                                .width(76.dp)
+                                                .padding(top = 2.dp),
                                         )
                                         Text(
                                             text = value,
@@ -301,7 +326,9 @@ fun DetailScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                DetailSectionTitle("播放源与播放集", count = playSources.sumOf { it.episodes.size })
+                                DetailSectionTitle(
+                                    "播放源与播放集",
+                                    count = playSources.sumOf { it.episodes.size })
                                 Surface(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
@@ -310,12 +337,22 @@ fun DetailScreen(
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.padding(
+                                            horizontal = 12.dp,
+                                            vertical = 8.dp
+                                        ),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Icon(Icons.Rounded.SwapVert, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(
+                                            Icons.Rounded.SwapVert,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                         Spacer(Modifier.width(4.dp))
-                                        Text(if (reverseEpisodes) "倒序" else "正序", style = MaterialTheme.typography.labelMedium)
+                                        Text(
+                                            if (reverseEpisodes) "倒序" else "正序",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
                                     }
                                 }
                             }
@@ -329,29 +366,35 @@ fun DetailScreen(
                                 items(playSources.size) { sourceIndex ->
                                     val source = playSources[sourceIndex]
                                     val selected = sourceIndex == safeSourceIndex
-                                        Surface(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .clickable {
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable {
                                                 selectedSourceIndex = sourceIndex
                                                 expandEpisodes = false
                                             },
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = if (selected) AccentIndigo else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                        ) {
-                                            Text(
-                                                text = source.name.ifBlank { "播放源${sourceIndex + 1}" } + " · " + source.episodes.size,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                            )
-                                        }
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (selected) AccentIndigo else MaterialTheme.colorScheme.surfaceVariant.copy(
+                                            alpha = 0.6f
+                                        ),
+                                    ) {
+                                        Text(
+                                            text = source.name.ifBlank { "播放源${sourceIndex + 1}" } + " · " + source.episodes.size,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(
+                                                horizontal = 14.dp,
+                                                vertical = 10.dp
+                                            ),
+                                        )
                                     }
                                 }
+                            }
                             Spacer(Modifier.height(12.dp))
                             Text(
-                                text = "播放集" + (playSources.getOrNull(safeSourceIndex)?.name?.takeIf { it.isNotBlank() }?.let { " · " + it } ?: ""),
+                                text = "播放集" + (playSources.getOrNull(safeSourceIndex)?.name?.takeIf { it.isNotBlank() }
+                                    ?.let { " · " + it } ?: ""),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(bottom = 6.dp),
@@ -373,41 +416,52 @@ fun DetailScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 visibleEpisodes.forEachIndexed { idx, ep ->
-                                        val isCurrent = watched != null && watched.episodeName == ep.name &&
-                                            (watched.playUrl.isBlank() || watched.playUrl == ep.url)
-                                        Surface(
+                                    val isCurrent =
+                                        watched != null && watched.episodeName == ep.name &&
+                                                (watched.playUrl.isBlank() || watched.playUrl == ep.url)
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .border(
+                                                if (isCurrent) 1.5.dp else 0.8.dp,
+                                                if (isCurrent) AccentIndigo else MaterialTheme.colorScheme.outline.copy(
+                                                    alpha = 0.6f
+                                                ),
+                                                RoundedCornerShape(12.dp),
+                                            )
+                                            .clickable {
+                                                if (ep.url.isNotBlank()) {
+                                                    onPlay(
+                                                        item,
+                                                        ep.url,
+                                                        ep.name,
+                                                        currentLineEpisodes,
+                                                        idx
+                                                    )
+                                                } else {
+                                                    viewModel.showToast("该剧集暂无可播放链接")
+                                                }
+                                            },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isCurrent) AccentIndigo.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(
+                                            alpha = 0.45f
+                                        ),
+                                    ) {
+                                        Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .border(
-                                                    if (isCurrent) 1.5.dp else 0.8.dp,
-                                                    if (isCurrent) AccentIndigo else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                                                    RoundedCornerShape(12.dp),
-                                                )
-                                                .clickable {
-                                                    if (ep.url.isNotBlank()) {
-                                                        onPlay(item, ep.url, ep.name, currentLineEpisodes, idx)
-                                                    } else {
-                                                        viewModel.showToast("该剧集暂无可播放链接")
-                                                    }
-                                                },
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = if (isCurrent) AccentIndigo.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                                .heightIn(min = 44.dp)
+                                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                            contentAlignment = Alignment.Center,
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .heightIn(min = 44.dp)
-                                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text(
-                                                    text = ep.name,
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                                    color = if (isCurrent) AccentIndigo else MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
+                                            Text(
+                                                text = ep.name,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (isCurrent) AccentIndigo else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -439,11 +493,11 @@ fun DetailScreen(
                 }
 
                 // Actors (users)
-                if (detail != null && detail.actors.isNotEmpty()) {
+                if (detail != null && actors.isNotEmpty()) {
                     item {
                         Column(modifier = Modifier.padding(vertical = 6.dp)) {
                             Box(Modifier.padding(horizontal = 16.dp)) {
-                                DetailSectionTitle("相关演员", count = detail.actors.size)
+                                DetailSectionTitle("相关演员", count = actors.size)
                             }
                             Spacer(Modifier.height(10.dp))
                             LazyRow(
@@ -451,7 +505,7 @@ fun DetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 items(
-                                    items = detail.actors,
+                                    items = actors,
                                     key = { actor -> actor.url.ifBlank { actor.name } },
                                 ) { actor ->
                                     val actorImgReq = remember(actor.pic, context) {
@@ -475,11 +529,16 @@ fun DetailScreen(
                                                 .size(58.dp)
                                                 .clip(CircleShape)
                                                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), CircleShape),
+                                                .border(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                                                    CircleShape
+                                                ),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             if (actor.pic.isNotBlank()) {
-                                                val placeholder = rememberPlaceholderPainter(portraitContainer = false)
+                                                val placeholder =
+                                                    rememberPlaceholderPainter(portraitContainer = false)
                                                 AsyncImage(
                                                     model = actorImgReq,
                                                     contentDescription = actor.name,
@@ -490,7 +549,10 @@ fun DetailScreen(
                                                     fallback = placeholder,
                                                 )
                                             } else {
-                                                ImagePlaceholder(modifier = Modifier.fillMaxSize(), portraitContainer = false)
+                                                ImagePlaceholder(
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    portraitContainer = false
+                                                )
                                             }
                                         }
                                         Spacer(Modifier.height(6.dp))
@@ -541,7 +603,8 @@ fun DetailScreen(
                                             .background(MaterialTheme.colorScheme.surfaceVariant)
                                             .clickable { lightboxIndex = imgIndex },
                                     ) {
-                                        val placeholder = rememberPlaceholderPainter(portraitContainer = false)
+                                        val placeholder =
+                                            rememberPlaceholderPainter(portraitContainer = false)
                                         AsyncImage(
                                             model = previewReq.takeIf { imgUrl.isNotBlank() },
                                             contentDescription = "剧照",
@@ -570,52 +633,56 @@ fun DetailScreen(
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                            visibleResources.forEach { res ->
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            if (res.url.isNotBlank()) {
-                                                clipboard.setText(AnnotatedString(res.url))
-                                                viewModel.showToast("已复制资源链接")
-                                            }
-                                        },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                ) {
-                                    Row(
+                                visibleResources.forEach { res ->
+                                    Surface(
                                         modifier = Modifier
-                                            .heightIn(min = 52.dp)
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                if (res.url.isNotBlank()) {
+                                                    clipboard.setText(AnnotatedString(res.url))
+                                                    viewModel.showToast("已复制资源链接")
+                                                }
+                                            },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = res.name,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            val meta = listOf(res.size, res.date, res.type).filter { it.isNotBlank() }.joinToString(" · ")
-                                            if (meta.isNotBlank()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .heightIn(min = 52.dp)
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = meta,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    text = res.name,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                 )
+                                                val meta = listOf(
+                                                    res.size,
+                                                    res.date,
+                                                    res.type
+                                                ).filter { it.isNotBlank() }.joinToString(" · ")
+                                                if (meta.isNotBlank()) {
+                                                    Text(
+                                                        text = meta,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
                                             }
+                                            Spacer(Modifier.width(8.dp))
+                                            Icon(
+                                                Icons.Rounded.ContentCopy,
+                                                contentDescription = "复制",
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
                                         }
-                                        Spacer(Modifier.width(8.dp))
-                                        Icon(
-                                            Icons.Rounded.ContentCopy,
-                                            contentDescription = "复制",
-                                            modifier = Modifier.size(18.dp),
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
                                     }
                                 }
-                            }
                             }
                             if (manyResources) {
                                 Row(
@@ -646,7 +713,6 @@ fun DetailScreen(
 
                 // Related Works (works) - lazily composed per row to avoid frame drops on detail load
                 if (detail != null && detail.relatedWorks.isNotEmpty()) {
-                    val relatedRows = detail.relatedWorks.chunked(2)
                     item(key = "related_header") {
                         Box(
                             modifier = Modifier
@@ -656,25 +722,28 @@ fun DetailScreen(
                             DetailSectionTitle("相关推荐", count = detail.relatedWorks.size)
                         }
                     }
-                    items(
-                        items = relatedRows,
-                        key = { row -> "related_" + row.joinToString("_") { it.id.ifBlank { it.url } } },
-                    ) { row ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            row.forEach { work ->
-                                PosterVideoCard(
-                                    item = work,
-                                    onClick = { onOpenRelated(work) },
-                                    modifier = Modifier.weight(1f),
-                                    videoLayout = videoLayout,
-                                )
+                    item(key = "related_row") {
+                        val uniqueWorks = detail.relatedWorks.distinctBy { work ->
+                            work.id.ifBlank { work.url }
+                        }
+                        BoxWithConstraints {
+                            val cardWidth = (maxWidth - 16.dp * 2 - 10.dp)
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(
+                                    items = uniqueWorks,
+                                    key = { work -> "related_" + work.id.ifBlank { work.url } },
+                                ) { work ->
+                                    PosterVideoCard(
+                                        item = work,
+                                        onClick = { onOpenRelated(work) },
+                                        modifier = Modifier.width(cardWidth),
+                                        videoLayout = videoLayout,
+                                    )
+                                }
                             }
-                            if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 }

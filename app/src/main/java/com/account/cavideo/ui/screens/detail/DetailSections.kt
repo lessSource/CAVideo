@@ -176,7 +176,7 @@ internal fun DetailHeroHeader(
                                 .align(Alignment.BottomStart)
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.Bottom,
+                            verticalAlignment = Alignment.Top,
                         ) {
                             Surface(
                                 modifier = Modifier

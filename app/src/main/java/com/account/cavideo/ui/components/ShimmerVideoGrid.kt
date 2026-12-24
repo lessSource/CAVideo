@@ -61,7 +61,7 @@ fun ShimmerVideoGrid(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(0.72f)
+                        .aspectRatio(if (columns == 2) 3f / 4f else 4f / 3f)
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha))
                 )
                 Spacer(Modifier.height(10.dp))

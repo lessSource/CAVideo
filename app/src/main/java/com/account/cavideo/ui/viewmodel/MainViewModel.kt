@@ -53,6 +53,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import com.shuyu.gsyvideoplayer.GSYVideoManager
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.account.cavideo.util.debugPrint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
@@ -971,7 +972,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val detailRule = explicitDetailRuleId?.let { id -> _rules.value.firstOrNull { it.id == id } }
             ?: group?.detailRule
             ?: _rules.value.firstOrNull { it.enabled && it.role.name.contains("DETAIL") }
-
         _detailState.value = DetailUiState(
             baseItem = item,
             detail = VideoDetail(item = item, playUrl = item.url),
