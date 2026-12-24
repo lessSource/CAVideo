@@ -48,6 +48,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.account.cavideo.R
+import com.account.cavideo.ui.components.GlassSurface
 import com.account.cavideo.ui.components.pageRootBackground
 import com.account.cavideo.ui.theme.AccentEmerald
 import com.account.cavideo.ui.theme.AccentIndigo
@@ -87,7 +88,12 @@ fun AboutScreen(onBack: () -> Unit) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(24.dp))
-                            .background(Brush.linearGradient(listOf(AccentIndigo, Color(0xFF8B5CF6), AccentRose)))
+                            .background(Brush.linearGradient(listOf(AccentIndigo.copy(alpha = 0.26f), AccentRose.copy(alpha = 0.16f))))
+                            .border(
+                                0.8.dp,
+                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.5f), MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))),
+                                RoundedCornerShape(24.dp),
+                            )
                             .padding(22.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -99,12 +105,12 @@ fun AboutScreen(onBack: () -> Unit) {
                                 .size(88.dp)
                                 .clip(RoundedCornerShape(22.dp)),
                         )
-                        Text("CAVideo", style = MaterialTheme.typography.headlineMedium, color = Color.White, fontWeight = FontWeight.Bold)
-                        Text("版本 $version", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.9f))
+                        Text("CAVideo", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Text("版本 $version", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
                             "兼容 Vue WorkBench 规则引擎的影音浏览应用",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -144,29 +150,26 @@ private fun AboutCard(
     tint: Color,
     content: @Composable () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .border(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(tint.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+    GlassSurface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(tint.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
-            Spacer(Modifier.width(10.dp))
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            content()
         }
-        content()
     }
 }
 

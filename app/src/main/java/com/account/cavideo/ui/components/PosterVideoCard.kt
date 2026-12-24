@@ -55,6 +55,8 @@ fun PosterVideoCard(
     progress: Float? = null,
     onDelete: (() -> Unit)? = null,
     videoLayout: Boolean = false,
+    /** 占位图方向：多列列表用纵向，1 列用横向 */
+    portraitPlaceholder: Boolean = true,
 ) {
     var previewVisible by remember { mutableStateOf(false) }
     val dark = LocalDarkTheme.current
@@ -99,11 +101,11 @@ fun PosterVideoCard(
                     contentDescription = item.name,
                     contentScale = if (videoLayout) ContentScale.Crop else ContentScale.FillWidth,
                     modifier = imageModifier,
-                    loading = { ImagePlaceholder(modifier = placeholderModifier, portraitContainer = true) },
-                    error = { ImagePlaceholder(modifier = placeholderModifier, portraitContainer = true) },
+                    loading = { ImagePlaceholder(modifier = placeholderModifier, portraitContainer = portraitPlaceholder) },
+                    error = { ImagePlaceholder(modifier = placeholderModifier, portraitContainer = portraitPlaceholder) },
                 )
             } else {
-                ImagePlaceholder(modifier = placeholderModifier, portraitContainer = true)
+                ImagePlaceholder(modifier = placeholderModifier, portraitContainer = portraitPlaceholder)
             }
 
             if (item.date.isNotBlank()) {

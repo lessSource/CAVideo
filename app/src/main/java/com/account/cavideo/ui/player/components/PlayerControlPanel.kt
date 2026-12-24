@@ -28,7 +28,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.VideoLabel
-import androidx.compose.material3.DropdownMenu
+import com.account.cavideo.ui.components.GlassDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -379,7 +379,7 @@ private fun SpeedDropdownMenu(
     onDismiss: () -> Unit,
     onSelect: (Float) -> Unit,
 ) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    GlassDropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
             DropdownMenuItem(
                 text = { Text("${spd}x${if (spd == currentSpeed) " ✓" else ""}") },

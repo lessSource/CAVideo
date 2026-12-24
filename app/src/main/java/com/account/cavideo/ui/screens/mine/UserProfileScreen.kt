@@ -59,7 +59,7 @@ fun UserProfileScreen(
     onOpenDetail: (VideoItem) -> Unit,
 ) {
     val state by viewModel.userProfileState.collectAsState()
-    val videoLayout = AppRuleMode.fromPrefix(state.groupLabel) == AppRuleMode.VIDEO
+    val videoLayout = viewModel.sourceModeFor(state.sourceId) == AppRuleMode.VIDEO
     val actor = state.actor
 
     Column(
@@ -191,9 +191,9 @@ fun UserProfileScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (state.ruleName.isNotBlank()) {
+                        if (state.sourceName.isNotBlank()) {
                             Text(
-                                "· " + state.ruleName,
+                                "· " + state.sourceName,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

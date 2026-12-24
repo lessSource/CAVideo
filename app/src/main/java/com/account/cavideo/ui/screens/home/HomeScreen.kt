@@ -40,7 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.account.cavideo.data.model.AppRuleMode
-import com.account.cavideo.data.model.HomeDataSourceMode
 import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.ui.components.BouncyOverscrollBox
 import com.account.cavideo.ui.components.EmptyStateCard
@@ -54,29 +53,20 @@ import com.account.cavideo.util.debugPrint
 fun HomeScreen(
     viewModel: MainViewModel,
     onOpenSearch: () -> Unit,
+    onOpenFixedList: (sourceId: String, title: String, listTarget: String, overrideUrl: String, categoryTypeId: String, initialFilters: Map<String, String>) -> Unit,
     onOpenDetail: (VideoItem) -> Unit,
     onOpenRuleManager: () -> Unit,
     onOpenHomeSourceSettings: () -> Unit,
 ) {
     val homeState by viewModel.homeState.collectAsState()
     val settings by viewModel.settings.collectAsState()
-    val rules by viewModel.rules.collectAsState()
-    val configured = settings.homeDataSource.isConfigured
-    val homeRule = if (settings.homeDataSource.mode == HomeDataSourceMode.RULE) {
-        rules.firstOrNull { it.id == settings.homeDataSource.ruleId }
-    } else {
-        null
-    }
-    val sourceLabel = when (settings.homeDataSource.mode) {
-        HomeDataSourceMode.RULE -> homeRule?.name ?: "规则已失效"
-        HomeDataSourceMode.API -> "自定义接口"
-        HomeDataSourceMode.NONE -> "未配置数据源"
-    }
-
-    // 类型按首页规则的站点前缀自动判断，接口或未配置时为视频类型；视频类型固定两列，浏览类型沿用「首页数据源」里的列数设置
-    val ruleMode = homeRule?.ruleMode ?: AppRuleMode.VIDEO
+    val sources by viewModel.sources.collectAsState()
+    val homeSource = viewModel.activeHomeSource()
+    val configured = homeSource != null
+    val sourceLabel = homeSource?.name ?: "未配置站点源"
+    val ruleMode = homeSource?.mode ?: AppRuleMode.VIDEO
     val videoLayout = ruleMode == AppRuleMode.VIDEO
-    val columns = if (videoLayout) 2 else settings.homeColumnsFor(rules).coerceAtLeast(1)
+    val columns = if (videoLayout) 2 else settings.homeColumnsFor(sources).coerceAtLeast(1)
 
     Column(modifier = Modifier
             .fillMaxSize()
@@ -131,16 +121,6 @@ fun HomeScreen(
                 )
             }
 
-            homeState.needsConversion -> {
-                EmptyStateCard(
-                    icon = Icons.Rounded.Tune,
-                    title = "当前数据源需要配置转换模型后才能在首页显示",
-                    subtitle = "首页只显示「视频信息」模型的列表。其他规则或自定义接口需要先在首页数据源中配置转换模型。",
-                    primaryActionLabel = "去配置转换模型",
-                    onPrimaryAction = onOpenHomeSourceSettings,
-                )
-            }
-
             homeState.isLoading && homeState.items.isEmpty() && homeState.videoHome == null -> {
                 ShimmerVideoGrid(columns = columns)
             }
@@ -169,7 +149,28 @@ fun HomeScreen(
                     onLoadMoreCategory = { viewModel.loadNextVideoHomeCategoryPage(it) },
                     onRefreshHome = { viewModel.refreshHome() },
                     homeRefreshing = homeState.isLoading,
+                    onLoadMoreHome = { viewModel.loadNextHomePage() },
+                    homeLoadingMore = homeState.isLoadingMore,
+                    homeCanLoadMore = homeState.canLoadMore,
+                    homePage = homeState.currentPage,
                     onSelectFilter = { cat, key, id -> viewModel.selectVideoHomeFilter(cat, key, id) },
+                    onOpenCategoryMore = { name, id, url ->
+                        val sourceId = homeSource?.id.orEmpty()
+                        val catState = homeState.categoryStates[name]
+                        // 带首页筛选模板（含占位符）进入，列表页改筛选 / 翻页时才能按当前选择重新生成地址
+                        val home = homeState.videoHome
+                        val cfg = home?.filterFor(name)
+                        val cat = home?.categories?.firstOrNull { it.name == name }
+                        val template = when {
+                            cfg != null && cfg.urlTemplate.contains('{') -> cfg.urlTemplate
+                            cfg != null && cfg.defaultUrl.contains('{') -> cfg.defaultUrl
+                            cat != null && cat.url.contains('{') -> cat.url
+                            else -> ""
+                        }
+                        val overrideUrl = template.ifBlank { catState?.activeUrl?.takeIf { it.isNotBlank() } ?: url }
+                        val filters = catState?.selectedFilters.orEmpty()
+                        onOpenFixedList(sourceId, name, "category", overrideUrl, id, filters)
+                    },
                 )
             }
 
@@ -209,7 +210,7 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(homeState.items, key = { it.id }) { item ->
-                            PosterVideoCard(item = item, onClick = { onOpenDetail(item) }, videoLayout = videoLayout)
+                            PosterVideoCard(item = item, onClick = { onOpenDetail(item) }, videoLayout = videoLayout, portraitPlaceholder = columns > 1)
                         }
                         if (homeState.isLoadingMore || !homeState.canLoadMore) {
                             item(span = { GridItemSpan(columns) }) {

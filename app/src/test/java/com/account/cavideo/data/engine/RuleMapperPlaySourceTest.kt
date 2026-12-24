@@ -1,7 +1,6 @@
 package com.account.cavideo.data.engine
 
-import com.account.cavideo.data.model.ParseTree
-import com.account.cavideo.data.model.SavedWebParserRule
+import com.account.cavideo.data.model.SiteSource
 import com.account.cavideo.data.model.VideoItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -10,7 +9,7 @@ import org.junit.Test
 class RuleMapperPlaySourceTest {
 
     private val baseUrl = "https://www.dakays.com/html/278588.html"
-    private val rule = SavedWebParserRule(id = "detail", name = "打卡视频详情", tree = ParseTree())
+    private val rule = SiteSource(id = "detail", name = "打卡视频详情")
     private val fallback = VideoItem(id = "1", name = "法医罪影", url = baseUrl)
 
     private fun episodes(prefix: String, count: Int): List<Map<String, Any?>> =

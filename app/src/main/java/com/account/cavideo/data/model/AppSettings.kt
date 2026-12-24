@@ -13,18 +13,8 @@ enum class AppRuleMode(val label: String) {
     BROWSE("浏览");
 
     companion object {
-        /** 使用浏览布局的站点前缀（规则名第一个 - 之前的部分，小写），例如 "xxx"；其余站点默认视频类型 */
-        val BROWSE_PREFIXES: Set<String> = setOf("vip", "whats")
-
-        fun fromPrefix(prefix: String?): AppRuleMode {
-            val key = prefix?.trim()?.lowercase().orEmpty()
-            return if (key.isNotEmpty() && key in BROWSE_PREFIXES) BROWSE else VIDEO
-        }
-
-        fun fromRuleName(ruleName: String?): AppRuleMode {
-            val name = ruleName?.trim().orEmpty()
-            return fromPrefix(if ('-' in name) name.substringBefore('-') else name)
-        }
+        fun fromKey(key: String?): AppRuleMode =
+            if (key?.trim().equals("browse", ignoreCase = true)) BROWSE else VIDEO
     }
 }
 
@@ -155,30 +145,16 @@ data class AppSettings(
     val customUserAgent: String = DEFAULT_UA,
     val globalBackground: PageBackgroundConfig = PageBackgroundConfig(followGlobal = false),
     val pageBackgrounds: Map<String, PageBackgroundConfig> = emptyMap(),
-    val homeDataSource: HomeDataSourceConfig = HomeDataSourceConfig(),
-    /** 按规则 id 保存的首页手动列数；没有记录表示跟随默认 */
-    val homeRuleColumns: Map<String, Int> = emptyMap(),
-    /** 自定义接口首页的手动列数；0 表示跟随默认（2 列） */
-    val homeApiColumns: Int = 0,
-    /** 按规则 id 保存的首页转换模型 JSON */
-    val homeRuleConversions: Map<String, String> = emptyMap(),
-    /** 自定义接口的首页转换模型 JSON，空表示未配置 */
-    val homeApiConversion: String = "",
+    /** 当前首页站点源 id（空表示未选，自动回退到第一个可用首页源） */
+    val homeSourceId: String = "",
+    /** 按站点源 id 保存的首页手动列数；没有记录表示跟随默认 */
+    val homeSourceColumns: Map<String, Int> = emptyMap(),
 ) {
-    fun homeColumnsFor(rules: List<SavedWebParserRule>): Int {
-        return when (homeDataSource.mode) {
-            HomeDataSourceMode.RULE -> {
-                val manual = homeRuleColumns[homeDataSource.ruleId]
-                if (manual != null && manual in 1..3) {
-                    manual
-                } else {
-                    val name = rules.firstOrNull { it.id == homeDataSource.ruleId }?.name.orEmpty()
-                    defaultRuleColumns(name)
-                }
-            }
-            HomeDataSourceMode.API -> if (homeApiColumns in 1..3) homeApiColumns else 2
-            HomeDataSourceMode.NONE -> 2
-        }
+    fun homeColumnsFor(sources: List<SiteSource>): Int {
+        val active = sources.firstOrNull { it.id == homeSourceId } ?: return 2
+        val manual = homeSourceColumns[active.id]
+        if (manual != null && manual in 1..3) return manual
+        return defaultSourceColumns(active.name)
     }
 
     fun backgroundFor(page: BackgroundPage): PageBackgroundConfig {
@@ -196,7 +172,6 @@ data class AppSettings(
     }
 }
 
-/** 规则首页默认列数：名称以 whats 开头（忽略大小写和首尾空格）为 1 列，其余 2 列。 */
-fun defaultRuleColumns(ruleName: String): Int {
-    return if (ruleName.trim().lowercase().startsWith("whats")) 1 else 2
-}
+/** 站点首页默认列数：名称以 whats 开头为 1 列，其余 2 列。 */
+fun defaultSourceColumns(sourceName: String): Int =
+    if (sourceName.trim().lowercase().startsWith("whats")) 1 else 2

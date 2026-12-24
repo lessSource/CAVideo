@@ -113,22 +113,6 @@ data class VideoDetail(
     val extraMeta: List<Pair<String, String>> = emptyList(),
 )
 
-data class SiteRuleGroup(
-    val label: String,
-    val rules: List<SavedWebParserRule>,
-) {
-    val listRules: List<SavedWebParserRule>
-        get() = rules.filter { it.enabled && !it.isHomeRule && it.isListCapable }
-
-    val detailRule: SavedWebParserRule?
-        get() = rules.firstOrNull { it.enabled && it.role == RuleRole.VIDEO_DETAIL }
-            ?: rules.firstOrNull { it.enabled && (it.name.contains("detail", true) || it.name.contains("详情")) }
-
-    val searchRule: SavedWebParserRule?
-        get() = rules.firstOrNull { it.enabled && !it.isHomeRule && it.role == RuleRole.SEARCH }
-            ?: rules.firstOrNull { it.enabled && !it.isHomeRule && it.queryParams.any { p -> p.key.lowercase() in setOf("wd", "keyword", "keyboard", "q", "s", "search") } }
-}
-
 data class FavoriteItem(
     val id: String,
     val name: String,

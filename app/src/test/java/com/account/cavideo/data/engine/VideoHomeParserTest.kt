@@ -1,8 +1,6 @@
 package com.account.cavideo.data.engine
 
-import com.account.cavideo.data.model.ParseTree
-import com.account.cavideo.data.model.RuleRole
-import com.account.cavideo.data.model.SavedWebParserRule
+import com.account.cavideo.data.model.SiteSource
 import com.account.cavideo.data.model.VideoHomeCategory
 import com.account.cavideo.data.model.VideoHomeFilterConfig
 import org.junit.Assert.assertEquals
@@ -14,11 +12,10 @@ import org.junit.Test
 
 class VideoHomeParserTest {
 
-    private fun rule(name: String, id: String = name) = SavedWebParserRule(
+    private fun source(name: String, id: String = name) = SiteSource(
         id = id,
         name = name,
-        url = "https://pbkan.com/",
-        tree = ParseTree(),
+        baseUrl = "https://pbkan.com",
     )
 
     private val sampleJson = """
@@ -68,25 +65,12 @@ class VideoHomeParserTest {
     """.trimIndent()
 
     @Test
-    fun homeRuleSuffixDetection() {
-        assertTrue(rule("general-video-home").isHomeRule)
-        assertTrue(rule("pbkan-home").isHomeRule)
-        assertTrue(rule("siteHOME").isHomeRule)
-        assertEquals(RuleRole.HOME, rule("general-video-home").role)
-        assertFalse(rule("general-video-list").isHomeRule)
-        assertFalse(rule("general-video-search").isHomeRule)
-        assertFalse(rule("home-search").isHomeRule)
-    }
-
-    @Test
     fun parseVideoHomeWithMapAndListFiltersAndRelativeUrls() {
-        val homeRule = rule("general-video-home", id = "r-home")
-        val listRule = rule("general-video-list", id = "r-list")
+        val homeSource = source("general", id = "r-home")
         val parsed = VideoHomeParser.parseFromJson(
             rawJson = sampleJson,
             baseUrl = "https://pbkan.com/",
-            homeRule = homeRule,
-            allRules = listOf(homeRule, listRule),
+            source = homeSource,
         )
         assertNotNull(parsed)
         parsed!!
@@ -108,13 +92,11 @@ class VideoHomeParserTest {
         val movie = parsed.categories[0]
         assertEquals("电影", movie.name)
         assertEquals("https://pbkan.com/sort/1.html", movie.url)
-        assertEquals("r-list", movie.works[0].sourceRuleId)
+        assertEquals("r-home", movie.works[0].sourceRuleId)
         assertEquals("https://pbkan.com/html/241194.html", movie.works[0].url)
-        assertEquals(listRule, VideoHomeParser.resolveCategoryRule(movie, homeRule, listOf(homeRule, listRule)))
 
         val anime = parsed.categories[1]
         assertEquals("r-home", anime.works[0].sourceRuleId)
-        assertEquals(homeRule, VideoHomeParser.resolveCategoryRule(anime, homeRule, listOf(homeRule, listRule)))
 
         // Map filter skips empty address/year groups
         val movieFilter = parsed.filterFor("电影")

@@ -1,0 +1,719 @@
+package com.account.cavideo.data.model
+
+import com.account.cavideo.data.engine.VideoHomeParser
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+enum class SiteEndpointType(val key: String, val label: String) {
+    HOME("home", "首页"),
+    CATEGORY("category", "分类"),
+    SEARCH("search", "搜索"),
+    DETAIL("detail", "详情"),
+    PLAYER("player", "播放页"),
+    USER_DETAIL("userDetail", "演员详情");
+
+    companion object {
+        fun fromKey(key: String?): SiteEndpointType? =
+            entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) }
+    }
+}
+
+enum class SiteParseType(val key: String, val label: String) {
+    HTML("html", "HTML"),
+    JSON("json", "JSON"),
+    MACCMS("maccms", "MacCMS");
+
+    companion object {
+        fun fromKey(key: String?): SiteParseType =
+            entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: HTML
+    }
+}
+
+data class JsonParseConfig(
+    val list: String = "list",
+    val categories: String = "class",
+    val categoryName: String = "type_name",
+    val categoryId: String = "type_id",
+    val fields: Map<String, String> = defaultFields(),
+    val detailUrlTemplate: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        if (list.isNotBlank()) put("list", list)
+        if (categories.isNotBlank()) put("categories", categories)
+        if (categoryName.isNotBlank()) put("categoryName", categoryName)
+        if (categoryId.isNotBlank()) put("categoryId", categoryId)
+        if (fields.isNotEmpty()) put("fields", JSONObject(fields))
+        if (detailUrlTemplate.isNotBlank()) put("detailUrlTemplate", detailUrlTemplate)
+    }
+
+    companion object {
+        fun defaultFields(): Map<String, String> = linkedMapOf(
+            "id" to "vod_id",
+            "name" to "vod_name",
+            "pic" to "vod_pic",
+            "url" to "vod_id",
+            "remark" to "vod_remarks",
+            "desc" to "vod_content",
+            "type" to "type_name",
+            "date" to "vod_time",
+        )
+
+        fun fromJson(obj: JSONObject?): JsonParseConfig {
+            if (obj == null) return JsonParseConfig()
+            val fieldsObj = obj.optJSONObject("fields")
+            val fields = linkedMapOf<String, String>()
+            if (fieldsObj != null) {
+                val keys = fieldsObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = fieldsObj.optString(k, "").trim()
+                    if (k.isNotBlank() && v.isNotBlank()) fields[k] = v
+                }
+            }
+            return JsonParseConfig(
+                list = obj.optString("list", "list").trim(),
+                categories = obj.optString("categories", "class").trim(),
+                categoryName = obj.optString("categoryName", "type_name").trim(),
+                categoryId = obj.optString("categoryId", "type_id").trim(),
+                fields = fields.ifEmpty { defaultFields() },
+                detailUrlTemplate = obj.optString("detailUrlTemplate", "").trim(),
+            )
+        }
+    }
+}
+
+data class SiteParse(
+    val type: SiteParseType = SiteParseType.HTML,
+    val rule: ParseTree? = null,
+    val json: JsonParseConfig? = null,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("type", type.key)
+        if (type == SiteParseType.HTML && rule != null) put("rule", rule.toJson())
+        if (type == SiteParseType.JSON && json != null) put("json", json.toJson())
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): SiteParse {
+            if (obj == null) return SiteParse()
+            val type = SiteParseType.fromKey(obj.optString("type", "html"))
+            return SiteParse(
+                type = type,
+                rule = obj.optJSONObject("rule")?.let { ParseTree.fromJson(it) },
+                json = if (type == SiteParseType.JSON) JsonParseConfig.fromJson(obj.optJSONObject("json")) else null,
+            )
+        }
+    }
+}
+
+data class SiteRequest(
+    val method: String = "GET",
+    val path: String = "/",
+    val query: Map<String, String> = emptyMap(),
+    val body: Map<String, String> = emptyMap(),
+    val rawBody: String = "",
+    val contentType: String = "application/x-www-form-urlencoded",
+    val headers: Map<String, String> = emptyMap(),
+    val userAgent: String = "",
+    val executeJs: Boolean = false,
+    val waitSeconds: Int = 10,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("method", method.uppercase().ifBlank { "GET" })
+        put("path", path.ifBlank { "/" })
+        if (query.isNotEmpty()) put("query", JSONObject(query))
+        if (body.isNotEmpty()) put("body", JSONObject(body))
+        else if (rawBody.isNotBlank()) put("body", rawBody)
+        if (method.uppercase() !in setOf("GET", "HEAD") && contentType.isNotBlank()) {
+            put("contentType", contentType)
+        }
+        if (headers.isNotEmpty()) put("headers", JSONObject(headers))
+        if (userAgent.isNotBlank()) put("userAgent", userAgent)
+        if (executeJs) {
+            put("executeJs", true)
+            if (waitSeconds != 10) put("waitSeconds", waitSeconds)
+        }
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): SiteRequest {
+            if (obj == null) return SiteRequest()
+            val bodyVal = obj.opt("body")
+            val bodyMap = if (bodyVal is JSONObject) jsonToStringMap(bodyVal) else emptyMap()
+            val rawBody = if (bodyVal is String) bodyVal else ""
+            return SiteRequest(
+                method = obj.optString("method", "GET").uppercase().ifBlank { "GET" },
+                path = obj.optString("path", "/").trim().ifBlank { "/" },
+                query = jsonToStringMap(obj.optJSONObject("query")),
+                body = bodyMap,
+                rawBody = rawBody,
+                contentType = obj.optString("contentType", "application/x-www-form-urlencoded"),
+                headers = jsonToStringMap(obj.optJSONObject("headers")),
+                userAgent = obj.optString("userAgent", "").trim(),
+                executeJs = obj.optBoolean("executeJs", false),
+                waitSeconds = obj.optInt("waitSeconds", 10).coerceIn(0, 60),
+            )
+        }
+    }
+}
+
+
+data class SharedParseRule(
+    val key: String,
+    val name: String = "",
+    val parse: SiteParse = SiteParse(),
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("key", key)
+        if (name.isNotBlank()) put("name", name)
+        put("parse", parse.toJson())
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): SharedParseRule {
+            val key = obj.optString("key", "").trim()
+            require(key.isNotBlank()) { "共享规则缺少 key" }
+            return SharedParseRule(
+                key = key,
+                name = obj.optString("name", "").trim(),
+                parse = SiteParse.fromJson(obj.optJSONObject("parse")),
+            )
+        }
+    }
+}
+
+data class ListSortConfig(
+    val param: String = "sort",
+    val options: List<VideoHomeFilterOption> = emptyList(),
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("param", param.ifBlank { "sort" })
+        if (options.isNotEmpty()) {
+            put("options", JSONArray(options.map { it.toJson() }))
+        }
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): ListSortConfig? {
+            if (obj == null) return null
+            val options = parseFilterOptions(obj.optJSONArray("options"))
+            val param = obj.optString("param", "sort").trim().ifBlank { "sort" }
+            if (options.isEmpty() && !obj.has("param")) return null
+            return ListSortConfig(param = param, options = options)
+        }
+    }
+}
+
+/** 列表/搜索端点上的筛选（与首页 filters 职责分离） */
+data class SiteListFilter(
+    val key: String,
+    val name: String = "",
+    val options: List<VideoHomeFilterOption> = emptyList(),
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("key", key)
+        if (name.isNotBlank()) put("name", name)
+        if (options.isNotEmpty()) put("options", JSONArray(options.map { it.toJson() }))
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): SiteListFilter? {
+            val key = obj.optString("key", "").trim()
+            if (key.isBlank()) return null
+            return SiteListFilter(
+                key = key,
+                name = obj.optString("name", "").trim().ifBlank { key },
+                options = parseFilterOptions(obj.optJSONArray("options")),
+            )
+        }
+    }
+}
+
+enum class ListLayoutType {
+    PORTRAIT_GRID,
+    LANDSCAPE_GRID,
+    FEATURED_GRID,
+    DETAIL_LIST;
+
+    companion object {
+        fun fromKey(raw: String?, mode: AppRuleMode): ListLayoutType {
+            val key = raw?.trim()?.lowercase().orEmpty()
+            return when (key) {
+                "portrait", "portrait_grid", "video" -> PORTRAIT_GRID
+                "landscape", "landscape_grid", "browse" -> LANDSCAPE_GRID
+                "featured", "featured_grid", "hero" -> FEATURED_GRID
+                "detail", "detail_list", "list" -> DETAIL_LIST
+                else -> if (mode == AppRuleMode.BROWSE) LANDSCAPE_GRID else PORTRAIT_GRID
+            }
+        }
+    }
+}
+
+data class SiteEndpoint(
+    val request: SiteRequest = SiteRequest(),
+    val ruleKey: String = "",
+    val parse: SiteParse = SiteParse(),
+    val layout: String = "",
+    val searchable: Boolean? = null,
+    val paging: Boolean = true,
+    val sort: ListSortConfig? = null,
+    val filters: List<SiteListFilter> = emptyList(),
+    val categoryFilterMap: Map<String, String> = emptyMap(),
+    val defaultFilterGroup: String = "",
+) {
+    fun effectiveSearchable(defaultSearchable: Boolean): Boolean = searchable ?: defaultSearchable
+
+    fun toJson(embedParse: Boolean = true): JSONObject = JSONObject().apply {
+        put("request", request.toJson())
+        if (ruleKey.isNotBlank()) put("ruleKey", ruleKey)
+        if (embedParse || ruleKey.isBlank()) put("parse", parse.toJson())
+        if (layout.isNotBlank()) put("layout", layout)
+        if (searchable != null) put("searchable", searchable)
+        if (!paging) put("paging", false)
+        if (sort != null) put("sort", sort.toJson())
+        if (filters.isNotEmpty()) put("filters", JSONArray(filters.map { it.toJson() }))
+        if (categoryFilterMap.isNotEmpty()) put("categoryFilterMap", JSONObject(categoryFilterMap))
+        if (defaultFilterGroup.isNotBlank()) put("defaultFilterGroup", defaultFilterGroup)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject, rules: Map<String, SharedParseRule> = emptyMap()): SiteEndpoint {
+            val ruleKey = obj.optString("ruleKey", "").trim()
+            val parse = resolveParse(ruleKey, obj.optJSONObject("parse"), rules, "端点")
+            return SiteEndpoint(
+                request = SiteRequest.fromJson(obj.optJSONObject("request")),
+                ruleKey = ruleKey,
+                parse = parse,
+                layout = obj.optString("layout", "").trim(),
+                searchable = if (obj.has("searchable")) obj.optBoolean("searchable") else null,
+                paging = obj.optBoolean("paging", true),
+                sort = ListSortConfig.fromJson(obj.optJSONObject("sort")),
+                filters = parseListFilters(obj.optJSONArray("filters")),
+                categoryFilterMap = jsonToStringMap(obj.optJSONObject("categoryFilterMap")),
+                defaultFilterGroup = obj.optString("defaultFilterGroup", "").trim(),
+            )
+        }
+    }
+}
+
+data class SiteListEndpoint(
+    val key: String,
+    val title: String,
+    val request: SiteRequest = SiteRequest(),
+    val ruleKey: String = "",
+    val parse: SiteParse = SiteParse(),
+    val layout: String = "",
+    val searchable: Boolean = false,
+    val paging: Boolean = true,
+    val sort: ListSortConfig? = null,
+    val filters: List<SiteListFilter> = emptyList(),
+    val categoryFilterMap: Map<String, String> = emptyMap(),
+    val defaultFilterGroup: String = "",
+) {
+    fun asEndpoint(): SiteEndpoint = SiteEndpoint(
+        request = request,
+        ruleKey = ruleKey,
+        parse = parse,
+        layout = layout,
+        searchable = searchable,
+        paging = paging,
+        sort = sort,
+        filters = filters,
+        categoryFilterMap = categoryFilterMap,
+        defaultFilterGroup = defaultFilterGroup,
+    )
+
+    fun toJson(embedParse: Boolean = true): JSONObject = JSONObject().apply {
+        put("key", key)
+        put("title", title)
+        put("request", request.toJson())
+        if (ruleKey.isNotBlank()) put("ruleKey", ruleKey)
+        if (embedParse || ruleKey.isBlank()) put("parse", parse.toJson())
+        if (layout.isNotBlank()) put("layout", layout)
+        if (searchable) put("searchable", true)
+        if (!paging) put("paging", false)
+        if (sort != null) put("sort", sort.toJson())
+        if (filters.isNotEmpty()) put("filters", JSONArray(filters.map { it.toJson() }))
+        if (categoryFilterMap.isNotEmpty()) put("categoryFilterMap", JSONObject(categoryFilterMap))
+        if (defaultFilterGroup.isNotBlank()) put("defaultFilterGroup", defaultFilterGroup)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject, rules: Map<String, SharedParseRule> = emptyMap()): SiteListEndpoint? {
+            val key = obj.optString("key", "").trim()
+            if (key.isBlank()) return null
+            val ruleKey = obj.optString("ruleKey", "").trim()
+            val parse = resolveParse(ruleKey, obj.optJSONObject("parse"), rules, "列表「$key」")
+            return SiteListEndpoint(
+                key = key,
+                title = obj.optString("title", "").trim().ifBlank { key },
+                request = SiteRequest.fromJson(obj.optJSONObject("request")),
+                ruleKey = ruleKey,
+                parse = parse,
+                layout = obj.optString("layout", "").trim(),
+                searchable = obj.optBoolean("searchable", false),
+                paging = obj.optBoolean("paging", true),
+                sort = ListSortConfig.fromJson(obj.optJSONObject("sort")),
+                filters = parseListFilters(obj.optJSONArray("filters")),
+                categoryFilterMap = jsonToStringMap(obj.optJSONObject("categoryFilterMap")),
+                defaultFilterGroup = obj.optString("defaultFilterGroup", "").trim(),
+            )
+        }
+    }
+}
+
+data class SiteSource(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val baseUrl: String = "",
+    val mode: AppRuleMode = AppRuleMode.VIDEO,
+    val enabled: Boolean = true,
+    val headers: Map<String, String> = emptyMap(),
+    val filters: List<VideoHomeFilterConfig> = emptyList(),
+    val endpoints: Map<SiteEndpointType, SiteEndpoint> = emptyMap(),
+    val lists: List<SiteListEndpoint> = emptyList(),
+    val filterGroups: Map<String, List<SiteListFilter>> = emptyMap(),
+) {
+    fun hasEndpoint(type: SiteEndpointType): Boolean = endpoints.containsKey(type)
+
+    fun endpoint(type: SiteEndpointType): SiteEndpoint? = endpoints[type]
+
+    fun list(key: String): SiteListEndpoint? =
+        lists.firstOrNull { it.key.equals(key.trim(), ignoreCase = true) }
+
+    fun isListTargetAvailable(target: String): Boolean = when {
+        target.startsWith("list:") -> list(target.removePrefix("list:")) != null
+        target == "category" -> hasEndpoint(SiteEndpointType.CATEGORY) || hasEndpoint(SiteEndpointType.HOME)
+        else -> hasEndpoint(SiteEndpointType.SEARCH)
+    }
+
+    /** 当前目标在本站点不可用时，按 搜索 → 分类 → 第一个独立列表 选择 */
+    fun preferredListTarget(current: String): String = when {
+        isListTargetAvailable(current) -> current
+        hasEndpoint(SiteEndpointType.SEARCH) -> "search"
+        hasEndpoint(SiteEndpointType.CATEGORY) || hasEndpoint(SiteEndpointType.HOME) -> "category"
+        lists.isNotEmpty() -> "list:" + lists.first().key
+        else -> current
+    }
+
+    val primaryParseType: SiteParseType
+        get() = endpoints.values.firstOrNull()?.parse?.type
+            ?: lists.firstOrNull()?.parse?.type
+            ?: SiteParseType.HTML
+
+    fun referencedRuleKeys(): Set<String> = buildSet {
+        endpoints.values.forEach { if (it.ruleKey.isNotBlank()) add(it.ruleKey) }
+        lists.forEach { if (it.ruleKey.isNotBlank()) add(it.ruleKey) }
+    }
+
+    fun collectSharedRules(): List<SharedParseRule> {
+        val out = linkedMapOf<String, SharedParseRule>()
+        fun put(ruleKey: String, parse: SiteParse, fallbackName: String) {
+            val key = ruleKey.ifBlank { return }
+            if (key !in out) out[key] = SharedParseRule(key = key, name = fallbackName, parse = parse)
+        }
+        endpoints.forEach { (type, ep) -> put(ep.ruleKey, ep.parse, type.label) }
+        lists.forEach { list -> put(list.ruleKey, list.parse, list.title) }
+        return out.values.toList()
+    }
+
+    fun toJson(embedParse: Boolean = true): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("baseUrl", baseUrl)
+        put("mode", if (mode == AppRuleMode.BROWSE) "browse" else "video")
+        put("enabled", enabled)
+        put("headers", JSONObject(headers))
+        if (filters.isNotEmpty()) {
+            put("filters", JSONArray(filters.map { it.toJson() }))
+        }
+        val epObj = JSONObject()
+        endpoints.forEach { (type, ep) -> epObj.put(type.key, ep.toJson(embedParse)) }
+        put("endpoints", epObj)
+        if (lists.isNotEmpty()) {
+            put("lists", JSONArray(lists.map { it.toJson(embedParse) }))
+        }
+        if (filterGroups.isNotEmpty()) {
+            val groupsObj = JSONObject()
+            filterGroups.forEach { (key, group) -> groupsObj.put(key, JSONArray(group.map { it.toJson() })) }
+            put("filterGroups", groupsObj)
+        }
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject, rules: Map<String, SharedParseRule> = emptyMap()): SiteSource {
+            val rawName = obj.optString("name", "").trim()
+            val rawId = obj.optString("id", "").trim()
+            val id = rawId.ifBlank { rawName.ifBlank { UUID.randomUUID().toString() } }
+            val name = rawName.ifBlank { id }
+            val epObj = obj.optJSONObject("endpoints")
+            val endpoints = linkedMapOf<SiteEndpointType, SiteEndpoint>()
+            if (epObj != null) {
+                val keys = epObj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val type = SiteEndpointType.fromKey(key) ?: continue
+                    val item = epObj.optJSONObject(key) ?: continue
+                    endpoints[type] = SiteEndpoint.fromJson(item, rules)
+                }
+            }
+            val lists = buildList {
+                val arr = obj.optJSONArray("lists") ?: return@buildList
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { SiteListEndpoint.fromJson(it, rules)?.let(::add) }
+                }
+            }
+            val filters = VideoHomeParser.parseFilters(obj.opt("filters") ?: obj.opt("filter"))
+            return SiteSource(
+                id = id,
+                name = name,
+                baseUrl = obj.optString("baseUrl", "").trim(),
+                mode = AppRuleMode.fromKey(obj.optString("mode", "video")),
+                enabled = obj.optBoolean("enabled", true),
+                headers = jsonToStringMap(obj.optJSONObject("headers")),
+                filters = filters,
+                endpoints = endpoints,
+                lists = lists,
+                filterGroups = parseFilterGroups(obj.optJSONObject("filterGroups")),
+            )
+        }
+
+        /** 苹果 CMS 标准 JSON 采集接口零配置站点源 */
+        fun macCmsPreset(
+            name: String,
+            baseUrl: String,
+            mode: AppRuleMode = AppRuleMode.VIDEO,
+            id: String = name.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_").ifBlank { UUID.randomUUID().toString() },
+        ): SiteSource {
+            val cleanBase = baseUrl.trim().let { if (it.endsWith("/")) it else "$it/" }
+            val parse = SiteParse(type = SiteParseType.MACCMS)
+            val ruleKey = "maccms"
+            return SiteSource(
+                id = id,
+                name = name.trim().ifBlank { "MacCMS 站点" },
+                baseUrl = cleanBase,
+                mode = mode,
+                enabled = true,
+                endpoints = linkedMapOf(
+                    SiteEndpointType.HOME to SiteEndpoint(
+                        request = SiteRequest(path = "", query = linkedMapOf("ac" to "videolist", "pg" to "\${page}")),
+                        ruleKey = ruleKey,
+                        parse = parse,
+                    ),
+                    SiteEndpointType.CATEGORY to SiteEndpoint(
+                        request = SiteRequest(path = "", query = linkedMapOf("ac" to "videolist", "t" to "\${type}", "pg" to "\${page}")),
+                        ruleKey = ruleKey,
+                        parse = parse,
+                    ),
+                    SiteEndpointType.SEARCH to SiteEndpoint(
+                        request = SiteRequest(path = "", query = linkedMapOf("ac" to "videolist", "wd" to "\${keyword}", "pg" to "\${page}")),
+                        ruleKey = ruleKey,
+                        parse = parse,
+                        searchable = true,
+                    ),
+                    SiteEndpointType.DETAIL to SiteEndpoint(
+                        request = SiteRequest(path = "", query = linkedMapOf("ac" to "detail", "ids" to "\${id}")),
+                        ruleKey = ruleKey,
+                        parse = parse,
+                    ),
+                ),
+            )
+        }
+
+        /** 自定义 JSON 接口站点源预设 */
+        fun jsonPreset(
+            name: String,
+            baseUrl: String,
+            jsonConfig: JsonParseConfig,
+            mode: AppRuleMode = AppRuleMode.VIDEO,
+            id: String = name.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_").ifBlank { UUID.randomUUID().toString() },
+        ): SiteSource {
+            val parse = SiteParse(type = SiteParseType.JSON, json = jsonConfig)
+            val ruleKey = "json-$id"
+            return SiteSource(
+                id = id,
+                name = name.trim().ifBlank { "JSON 站点" },
+                baseUrl = baseUrl.trim(),
+                mode = mode,
+                enabled = true,
+                endpoints = linkedMapOf(
+                    SiteEndpointType.HOME to SiteEndpoint(request = SiteRequest(path = ""), ruleKey = ruleKey, parse = parse),
+                    SiteEndpointType.CATEGORY to SiteEndpoint(request = SiteRequest(path = ""), ruleKey = ruleKey, parse = parse),
+                    SiteEndpointType.SEARCH to SiteEndpoint(
+                        request = SiteRequest(path = "", query = linkedMapOf("wd" to "\${keyword}", "pg" to "\${page}")),
+                        ruleKey = ruleKey,
+                        parse = parse,
+                        searchable = true,
+                    ),
+                    SiteEndpointType.DETAIL to SiteEndpoint(
+                        request = SiteRequest(path = jsonConfig.detailUrlTemplate.ifBlank { "" }),
+                        ruleKey = ruleKey,
+                        parse = parse,
+                    ),
+                ),
+            )
+        }
+    }
+}
+
+data class SiteSourceBundle(
+    val version: Int = 2,
+    val rules: List<SharedParseRule> = emptyList(),
+    val sources: List<SiteSource> = emptyList(),
+) {
+    fun toJson(embedParse: Boolean = false): JSONObject = JSONObject().apply {
+        put("version", version)
+        val ruleList = rules.ifEmpty {
+            val map = linkedMapOf<String, SharedParseRule>()
+            sources.forEach { src ->
+                src.collectSharedRules().forEach { rule ->
+                    if (rule.key !in map) map[rule.key] = rule
+                }
+            }
+            map.values.toList()
+        }
+        if (ruleList.isNotEmpty()) {
+            put("rules", JSONArray(ruleList.map { it.toJson() }))
+        }
+        put("sources", JSONArray(sources.map { it.toJson(embedParse = embedParse) }))
+    }
+
+    companion object {
+        fun parseImportJson(rawJson: String): List<SiteSource> {
+            val text = rawJson.trim().removePrefix("﻿")
+            require(text.isNotEmpty()) { "JSON 内容为空" }
+            return when {
+                text.startsWith("[") -> {
+                    val arr = JSONArray(text)
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.let { add(SiteSource.fromJson(it)) }
+                        }
+                    }
+                }
+                text.startsWith("{") -> {
+                    val root = JSONObject(text)
+                    val version = root.optInt("version", 0)
+                    val rules = parseSharedRules(root.optJSONArray("rules"))
+                    val arr = root.optJSONArray("sources")
+                    when {
+                        arr != null -> {
+                            require(version == 0 || version == 2) { "仅支持站点源 v2 格式（version: 2）" }
+                            buildList {
+                                for (i in 0 until arr.length()) {
+                                    arr.optJSONObject(i)?.let { add(SiteSource.fromJson(it, rules)) }
+                                }
+                            }
+                        }
+                        root.has("endpoints") || root.has("lists") -> {
+                            require(version == 0 || version == 2) { "仅支持站点源 v2 格式（version: 2）" }
+                            listOf(SiteSource.fromJson(root, rules))
+                        }
+                        else -> throw IllegalArgumentException("不是有效的站点源 v2 JSON（缺少 sources 或 endpoints）")
+                    }
+                }
+                else -> throw IllegalArgumentException("不是有效的 JSON 格式")
+            }.also {
+                require(it.isNotEmpty()) { "未解析到任何站点源" }
+            }
+        }
+
+        fun parseSharedRules(arr: JSONArray?): Map<String, SharedParseRule> {
+            if (arr == null) return emptyMap()
+            val out = linkedMapOf<String, SharedParseRule>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val rule = SharedParseRule.fromJson(obj)
+                out[rule.key] = rule
+            }
+            return out
+        }
+    }
+}
+
+private fun resolveParse(
+    ruleKey: String,
+    parseObj: JSONObject?,
+    rules: Map<String, SharedParseRule>,
+    label: String,
+): SiteParse {
+    if (ruleKey.isNotBlank()) {
+        val shared = rules[ruleKey]
+        if (shared != null) return shared.parse
+        if (parseObj != null) return SiteParse.fromJson(parseObj)
+        throw IllegalArgumentException("找不到共享规则 ruleKey=$ruleKey（$label）")
+    }
+    if (parseObj != null) return SiteParse.fromJson(parseObj)
+    throw IllegalArgumentException("$label 缺少 ruleKey 或 parse")
+}
+
+private fun parseFilterOptions(arr: JSONArray?): List<VideoHomeFilterOption> {
+    if (arr == null) return emptyList()
+    return buildList {
+        for (i in 0 until arr.length()) {
+            val item = arr.opt(i) ?: continue
+            when (item) {
+                is JSONObject -> {
+                    val id = item.optString("id", "").trim()
+                    val name = item.optString("name", "").trim().ifBlank { id }
+                    if (id.isNotBlank()) add(VideoHomeFilterOption(id = id, name = name))
+                }
+                is String -> {
+                    val id = item.trim()
+                    if (id.isNotBlank()) add(VideoHomeFilterOption(id = id, name = id))
+                }
+            }
+        }
+    }
+}
+
+private fun parseListFilters(arr: JSONArray?): List<SiteListFilter> {
+    if (arr == null) return emptyList()
+    return buildList {
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.let { SiteListFilter.fromJson(it)?.let(::add) }
+        }
+    }
+}
+
+private fun jsonToStringMap(obj: JSONObject?): Map<String, String> {
+    if (obj == null) return emptyMap()
+    val out = linkedMapOf<String, String>()
+    val keys = obj.keys()
+    while (keys.hasNext()) {
+        val k = keys.next().trim()
+        if (k.isBlank()) continue
+        val v = obj.opt(k)
+        out[k] = if (v == null || v == JSONObject.NULL) "" else v.toString()
+    }
+    return out
+}
+
+private fun parseFilterGroups(obj: JSONObject?): Map<String, List<SiteListFilter>> {
+    if (obj == null) return emptyMap()
+    val out = linkedMapOf<String, List<SiteListFilter>>()
+    val keys = obj.keys()
+    while (keys.hasNext()) {
+        val key = keys.next().trim()
+        if (key.isNotBlank()) out[key] = parseListFilters(obj.optJSONArray(key))
+    }
+    return out
+}
+
+/** 按当前分类解析列表筛选：categoryFilterMap 命中（先分类 ID，再分类名）→ defaultFilterGroup → 端点自身 filters。 */
+fun resolveCategoryFilters(
+    source: SiteSource,
+    endpoint: SiteEndpoint,
+    categoryId: String,
+    categoryName: String,
+): List<SiteListFilter> {
+    val map = endpoint.categoryFilterMap
+    val groupKey = categoryId.trim().takeIf { it.isNotBlank() }?.let { id -> map[id] }
+        ?: categoryName.trim().takeIf { it.isNotBlank() }?.let { name ->
+            map.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+        }
+    source.filterGroups[groupKey]?.let { return it }
+    source.filterGroups[endpoint.defaultFilterGroup]?.let { return it }
+    return endpoint.filters
+}

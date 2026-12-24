@@ -2,7 +2,9 @@ package com.account.cavideo.data.engine
 
 import com.account.cavideo.data.engine.RuleMapper
 import com.account.cavideo.data.engine.WebParserEngine
-import com.account.cavideo.data.model.SavedWebParserRule
+import com.account.cavideo.data.model.ParseTree
+import com.account.cavideo.data.model.SiteSource
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -66,10 +68,9 @@ class WebParserEngineTest {
         }
         """.trimIndent()
 
-        val rules = SavedWebParserRule.parseImportJson(ruleJson)
-        assertEquals(1, rules.size)
-        val rule = rules.first()
-        assertEquals("demo", rule.groupLabel)
+        val rootObj = JSONObject(ruleJson).getJSONArray("rules").getJSONObject(0)
+        val tree = ParseTree.fromJson(rootObj.getJSONObject("tree"))
+        val source = SiteSource(id = "demo", name = "demo", baseUrl = "https://example.com")
 
         val html = """
         <div class="grid">
@@ -82,7 +83,7 @@ class WebParserEngineTest {
         </div>
         """.trimIndent()
 
-        val outcome = WebParserEngine.parseHtml(html, rule.tree, "https://example.com/list")
+        val outcome = WebParserEngine.parseHtml(html, tree, "https://example.com/list")
         assertEquals(1, outcome.records.size)
         val rec = outcome.records.first()
         assertEquals("测试影片 A", rec["name"])
@@ -91,7 +92,7 @@ class WebParserEngineTest {
         val previews = rec["preview"] as? List<*>
         assertEquals(2, previews?.size)
 
-        val item = RuleMapper.mapRecordToVideoItem(rec, rule, "https://example.com/list")
+        val item = RuleMapper.mapRecordToVideoItem(rec, source, "https://example.com/list")
         assertTrue(item != null)
         assertEquals("https://example.com/video/100", item?.url)
     }
@@ -111,9 +112,7 @@ class WebParserEngineTest {
     }
 
     private fun parseValue(html: String, treeJson: String): String? {
-        val ruleJson = "{ \"version\": 1, \"rules\": [{ \"id\": \"22222222-2222-2222-2222-222222222222\", " +
-            "\"name\": \"demo-video-player\", \"url\": \"https://example.com/play\", \"tree\": " + treeJson + " }]}"
-        val tree = SavedWebParserRule.parseImportJson(ruleJson).first().tree
+        val tree = ParseTree.fromJson(JSONObject(treeJson))
         val outcome = WebParserEngine.parseHtml(html, tree, "https://example.com/play")
         return outcome.records.firstOrNull()?.get("value") as? String
     }
@@ -185,9 +184,7 @@ class WebParserEngineTest {
     }
 
     private fun parseRecord(html: String, treeJson: String): Map<String, Any?>? {
-        val ruleJson = "{ \"version\": 1, \"rules\": [{ \"id\": \"33333333-3333-3333-3333-333333333333\", " +
-            "\"name\": \"demo-video-player\", \"url\": \"https://example.com/play\", \"tree\": " + treeJson + " }]}"
-        val tree = SavedWebParserRule.parseImportJson(ruleJson).first().tree
+        val tree = ParseTree.fromJson(JSONObject(treeJson))
         return WebParserEngine.parseHtml(html, tree, "https://example.com/play").records.firstOrNull()
     }
 

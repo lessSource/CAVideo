@@ -1,64 +1,59 @@
 package com.account.cavideo.ui.viewmodel
 
-import java.util.concurrent.TimeUnit
-import okhttp3.OkHttpClient
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.RequestBody.Companion.toRequestBody
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import coil.annotation.ExperimentalCoilApi
-import com.account.cavideo.data.repository.AppRepository
-import com.account.cavideo.data.engine.HomeApiParser
-import com.account.cavideo.data.engine.HomeConversionModel
-import com.account.cavideo.data.engine.HomeModelConverter
-import com.account.cavideo.data.engine.HomeSourceModel
-import com.account.cavideo.data.engine.RuleImportMerger
-import com.account.cavideo.data.engine.RuleMapper
-import com.account.cavideo.ui.player.logic.PlayerPlaybackLogic
-import com.account.cavideo.data.engine.RuleUploadServer
-import com.account.cavideo.data.engine.VideoHomeParser
-import com.account.cavideo.data.engine.SearchRuleCapabilities
-import com.account.cavideo.data.engine.WebParserEngine
 import com.account.cavideo.data.engine.JsHtmlRenderer
-import com.account.cavideo.data.engine.WebParserHttpClient
+import com.account.cavideo.data.engine.RuleMapper
+import com.account.cavideo.data.engine.RuleUploadServer
+import com.account.cavideo.data.engine.SiteExecutor
+import com.account.cavideo.data.engine.VideoHomeParser
+import com.account.cavideo.data.engine.WebParserEngine
 import com.account.cavideo.data.model.ActorItem
-import com.account.cavideo.data.model.RuleRole
-import com.account.cavideo.data.model.AppSettings
-import com.account.cavideo.data.model.HomeDataSourceConfig
-import com.account.cavideo.data.model.HomeDataSourceMode
-import com.account.cavideo.data.model.BackgroundPage
-import com.account.cavideo.data.model.PageBackgroundConfig
 import com.account.cavideo.data.model.AppRuleMode
+import com.account.cavideo.data.model.AppSettings
 import com.account.cavideo.data.model.AppThemeMode
+import com.account.cavideo.data.model.BackgroundPage
 import com.account.cavideo.data.model.EpisodeItem
 import com.account.cavideo.data.model.FavoriteItem
+import com.account.cavideo.data.model.JsonParseConfig
+import com.account.cavideo.data.model.PageBackgroundConfig
 import com.account.cavideo.data.model.PlaceholderImageMode
 import com.account.cavideo.data.model.PreferredPlayerMode
-import com.account.cavideo.data.model.SavedWebParserRule
-import com.account.cavideo.data.model.SiteRuleGroup
-import com.account.cavideo.data.model.VideoDetail
+import com.account.cavideo.data.model.SiteEndpoint
+import com.account.cavideo.data.model.SiteListFilter
+import com.account.cavideo.data.model.SiteEndpointType
+import com.account.cavideo.data.model.SiteSource
+import com.account.cavideo.data.model.SiteSourceBundle
+import com.account.cavideo.data.model.resolveCategoryFilters
 import com.account.cavideo.data.model.VideoHomeCategoryState
 import com.account.cavideo.data.model.VideoHomeData
 import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.data.model.WatchHistoryItem
-import androidx.annotation.OptIn
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackParameters
-import androidx.media3.common.util.Log
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
+import com.account.cavideo.data.repository.AppRepository
+import com.account.cavideo.ui.player.logic.PlayerPlaybackLogic
 import com.shuyu.gsyvideoplayer.GSYVideoManager
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import com.account.cavideo.util.debugPrint
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,30 +61,29 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import okhttp3.Request
-import java.util.UUID
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repo = AppRepository(application)
 
-    private val _rules = MutableStateFlow<List<SavedWebParserRule>>(emptyList())
-    val rules: StateFlow<List<SavedWebParserRule>> = _rules.asStateFlow()
-
-    private val _siteGroups = MutableStateFlow<List<SiteRuleGroup>>(emptyList())
-    val siteGroups: StateFlow<List<SiteRuleGroup>> = _siteGroups.asStateFlow()
+    private val _sources = MutableStateFlow<List<SiteSource>>(emptyList())
+    val sources: StateFlow<List<SiteSource>> = _sources.asStateFlow()
 
     private val _homeState = MutableStateFlow(HomeUiState())
     val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
 
     private val _searchState = MutableStateFlow(SearchUiState())
     val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
+    private var savedSearchSnapshot: SearchUiState? = null
 
     private val _searchHistory = MutableStateFlow<List<String>>(emptyList())
     val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
 
     private val _detailState = MutableStateFlow(DetailUiState())
     val detailState: StateFlow<DetailUiState> = _detailState.asStateFlow()
+
+    private val _userProfileState = MutableStateFlow(UserProfileUiState())
+    val userProfileState: StateFlow<UserProfileUiState> = _userProfileState.asStateFlow()
 
     private val _favorites = MutableStateFlow<List<FavoriteItem>>(emptyList())
     val favorites: StateFlow<List<FavoriteItem>> = _favorites.asStateFlow()
@@ -111,41 +105,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _activeExoPlayer = MutableStateFlow<ExoPlayer?>(null)
     val activeExoPlayer: StateFlow<ExoPlayer?> = _activeExoPlayer.asStateFlow()
-    private var activeExoUrl: String = ""
-    private var activeExoUserAgent: String = ""
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private var activeExoUrl: String = ""
+    private var activeExoUserAgent: String = ""
+    private var homeJob: Job? = null
+    private val categoryJobs = mutableMapOf<String, Job>()
+    // 每次首页重新加载都递增；分类请求回来时若代号已变，说明首页已刷新或换源，结果丢弃
+    private var homeGeneration = 0
+    private var searchJob: Job? = null
+    private var detailJob: Job? = null
+    private var detailHistoryJob: Job? = null
+    private var playerPageJob: Job? = null
+    private var userProfileJob: Job? = null
+
+    private var uploadServer: RuleUploadServer? = null
+    private var uploadPreviousBoundNetwork: Network? = null
+    private var uploadProcessBound = false
+
+    data class PcUploadInfo(val urls: List<String>, val emulatorHint: String? = null)
+
+    private val _pcUploadInfo = MutableStateFlow<PcUploadInfo?>(null)
+    val pcUploadInfo: StateFlow<PcUploadInfo?> = _pcUploadInfo.asStateFlow()
+
+    private val _pcUploadedSources = MutableStateFlow<List<SiteSource>?>(null)
+    val pcUploadedSources: StateFlow<List<SiteSource>?> = _pcUploadedSources.asStateFlow()
+
+    private val _pcUploadStatus = MutableStateFlow("等待电脑上传…")
+    val pcUploadStatus: StateFlow<String> = _pcUploadStatus.asStateFlow()
+
     init {
-        JsHtmlRenderer.appContext = getApplication()
+        JsHtmlRenderer.appContext = application.applicationContext
         loadInitialData()
     }
 
     private fun loadInitialData() {
         viewModelScope.launch(Dispatchers.IO) {
-            val loadedRules = repo.loadRules()
-            val loadedFavs = repo.loadFavorites()
-            val loadedHist = repo.loadHistory()
-            val loadedSearchHist = repo.loadSearchHistory()
             val loadedSettings = repo.loadSettings()
+            val loadedSources = repo.loadSources()
+            val loadedFavs = repo.loadFavorites()
+            val loadedHistory = repo.loadHistory()
+            val loadedSearchHistory = repo.loadSearchHistory()
 
-            _settings.value = loadedSettings
-            _favorites.value = loadedFavs
-            _watchHistory.value = loadedHist
-            _searchHistory.value = loadedSearchHist
-            applyRulesList(loadedRules, persist = false)
-            syncRuleMode(homeRuleMode())
+            val effectiveHomeId = loadedSettings.homeSourceId
+                .takeIf { id -> id.isNotBlank() && loadedSources.any { it.id == id && it.enabled } }
+                ?: loadedSources.firstOrNull { it.enabled && (it.hasEndpoint(SiteEndpointType.HOME) || it.hasEndpoint(SiteEndpointType.CATEGORY)) }?.id
+                ?: ""
 
-            loadHomeFromConfig(page = 1, append = false)
+            val effectiveSettings = if (effectiveHomeId != loadedSettings.homeSourceId) {
+                loadedSettings.copy(homeSourceId = effectiveHomeId).also { repo.saveSettings(it) }
+            } else loadedSettings
+
+            withContext(Dispatchers.Main) {
+                _settings.value = effectiveSettings
+                _favorites.value = loadedFavs
+                _watchHistory.value = loadedHistory
+                _searchHistory.value = loadedSearchHistory
+                applySourcesList(loadedSources, persist = false)
+                syncRuleMode(activeHomeSource()?.mode ?: AppRuleMode.VIDEO)
+                if (effectiveHomeId.isNotBlank()) {
+                    loadHome(page = 1, append = false)
+                }
+            }
         }
     }
 
-    /** 首页数据源对应的类型：规则数据源按该规则的站点前缀，接口或未配置时为视频类型 */
-    private fun homeRuleMode(): AppRuleMode {
-        val source = _settings.value.homeDataSource
-        if (source.mode != HomeDataSourceMode.RULE) return AppRuleMode.VIDEO
-        return _rules.value.firstOrNull { it.id == source.ruleId }?.ruleMode ?: AppRuleMode.VIDEO
+    fun activeHomeSource(): SiteSource? {
+        val id = _settings.value.homeSourceId
+        val list = _sources.value
+        return list.firstOrNull { it.id == id && it.enabled }
+            ?: list.firstOrNull { it.enabled && (it.hasEndpoint(SiteEndpointType.HOME) || it.hasEndpoint(SiteEndpointType.CATEGORY)) }
+    }
+
+    fun sourceModeFor(sourceId: String?, fallbackGroupLabel: String? = null): AppRuleMode {
+        val key = sourceId?.takeIf { it.isNotBlank() } ?: fallbackGroupLabel.orEmpty()
+        val found = _sources.value.firstOrNull { it.id == key || it.name.equals(key, ignoreCase = true) }
+        return found?.mode ?: _settings.value.ruleMode
     }
 
     private fun syncRuleMode(mode: AppRuleMode) {
@@ -155,13 +192,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) { repo.saveSettings(updated) }
     }
 
-    private fun applyRulesList(list: List<SavedWebParserRule>, persist: Boolean = true) {
-        val previousNames = _rules.value.associate { it.id to it.name }
-        _rules.value = list
-        _siteGroups.value = RuleMapper.groupRules(list)
-        if (list.associate { it.id to it.name } != previousNames) syncRuleMode(homeRuleMode())
+    private fun applySourcesList(list: List<SiteSource>, persist: Boolean = true) {
+        _sources.value = list
         if (persist) {
-            viewModelScope.launch(Dispatchers.IO) { repo.saveRules(list) }
+            viewModelScope.launch(Dispatchers.IO) { repo.saveSources(list) }
         }
     }
 
@@ -175,662 +209,662 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ==================== Home ====================
 
-    /** columns 为 null 表示跟随默认 */
-    fun setHomeRuleColumns(ruleId: String, columns: Int?) {
-        if (ruleId.isBlank()) return
-        val map = _settings.value.homeRuleColumns.toMutableMap()
-        if (columns == null) map.remove(ruleId) else map[ruleId] = columns.coerceIn(1, 3)
-        val updated = _settings.value.copy(homeRuleColumns = map)
+    fun setHomeSource(sourceId: String) {
+        val source = _sources.value.firstOrNull { it.id == sourceId } ?: return
+        val updated = _settings.value.copy(homeSourceId = source.id, ruleMode = source.mode)
         _settings.value = updated
         viewModelScope.launch(Dispatchers.IO) { repo.saveSettings(updated) }
-    }
-
-    /** columns 为 null 表示跟随默认（2 列） */
-    fun setHomeApiColumns(columns: Int?) {
-        val updated = _settings.value.copy(homeApiColumns = columns?.coerceIn(1, 3) ?: 0)
-        _settings.value = updated
-        viewModelScope.launch(Dispatchers.IO) { repo.saveSettings(updated) }
-    }
-
-    private fun savedRuleConversion(ruleId: String): HomeConversionModel? {
-        val raw = _settings.value.homeRuleConversions[ruleId] ?: return null
-        return runCatching { HomeConversionModel.parse(raw) }.getOrNull()
-    }
-
-    private fun savedApiConversion(): HomeConversionModel? {
-        val raw = _settings.value.homeApiConversion
-        if (raw.isBlank()) return null
-        return runCatching { HomeConversionModel.parse(raw) }.getOrNull()
-    }
-
-    fun homeRuleModel(rule: SavedWebParserRule): HomeSourceModel = HomeModelConverter.detectRuleModel(rule)
-
-    fun homeRuleFieldKeys(rule: SavedWebParserRule): Set<String> = HomeModelConverter.fieldKeys(rule.tree)
-
-    fun saveHomeRuleConversion(ruleId: String, raw: String): Result<Unit> = runCatching {
-        require(ruleId.isNotBlank()) { "请先选择规则" }
-        val model = HomeConversionModel.parse(raw)
-        val map = _settings.value.homeRuleConversions.toMutableMap()
-        map[ruleId] = model.toJson().toString()
-        val updated = _settings.value.copy(homeRuleConversions = map)
-        _settings.value = updated
-        viewModelScope.launch(Dispatchers.IO) { repo.saveSettings(updated) }
-        reloadHomeIfRuleSourceChanged()
-        showToast("转换模型已保存")
-    }.onFailure { showToast("转换模型无效：" + (it.message ?: "格式错误")) }
-
-    fun clearHomeRuleConversion(ruleId: String) {
-        val map = _settings.value.homeRuleConversions.toMutableMap()
-        map.remove(ruleId)
-        val updated = _settings.value.copy(homeRuleConversions = map)
-        _settings.value = updated
-        viewModelScope.launch(Dispatchers.IO) { repo.saveSettings(updated) }
-        reloadHomeIfRuleSourceChanged()
-        showToast("已清除该规则的转换模型")
-    }
-
-    fun saveHomeApiConversion(raw: String): Result<Unit> = runCatching {
-        val model = HomeConversionModel.parse(raw)
-        val updated = _settings.value.copy(homeApiConversion = model.toJson().toString())
-        _settings.value = updated
-        viewModelScope.launch(Dispatchers.IO) { repo.saveSettings(updated) }
-        if (_settings.value.homeDataSource.mode == HomeDataSourceMode.API) loadHomeFromConfig(page = 1, append = false)
-        showToast("转换模型已保存")
-    }.onFailure { showToast("转换模型无效：" + (it.message ?: "格式错误")) }
-
-    fun clearHomeApiConversion() {
-        val updated = _settings.value.copy(homeApiConversion = "")
-        _settings.value = updated
-        viewModelScope.launch(Dispatchers.IO) { repo.saveSettings(updated) }
-        if (_settings.value.homeDataSource.mode == HomeDataSourceMode.API) loadHomeFromConfig(page = 1, append = false)
-        showToast("已清除接口的转换模型")
-    }
-
-    /** 拉取接口原始记录的字段 key，用于「自动匹配」建议 */
-    suspend fun previewApiFieldKeys(config: HomeDataSourceConfig): Result<Set<String>> = withContext(Dispatchers.IO) {
-        runCatching {
-            val (_, _, records) = requestHomeApiRaw(config)
-            records.flatMap { it.keys }.toCollection(linkedSetOf())
+        showToast("已切换首页源：${source.name}")
+        // 先清掉上一个站点的内容，切换后立即显示加载中，而不是继续显示旧站点
+        if (_homeState.value.selectedSourceId != source.id) {
+            _homeState.value = HomeUiState(selectedSourceId = source.id)
         }
+        loadHome(page = 1, append = false)
     }
 
-    private val categoryJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
+    fun setHomeSourceColumns(sourceId: String, columns: Int?) {
+        val map = _settings.value.homeSourceColumns.toMutableMap()
+        if (columns == null || columns !in 1..3) map.remove(sourceId) else map[sourceId] = columns
+        val updated = _settings.value.copy(homeSourceColumns = map)
+        _settings.value = updated
+        viewModelScope.launch(Dispatchers.IO) { repo.saveSettings(updated) }
+    }
 
     private fun cancelCategoryJobs() {
         categoryJobs.values.forEach { it.cancel() }
         categoryJobs.clear()
     }
 
-    fun saveHomeDataSource(config: HomeDataSourceConfig) {
-        val selectedRule = if (config.mode == HomeDataSourceMode.RULE) {
-            _rules.value.firstOrNull { it.id == config.ruleId }
-        } else {
-            null
-        }
-        if (config.mode == HomeDataSourceMode.RULE && (selectedRule == null || !selectedRule.isHomeRule)) {
-            showToast("首页数据源只支持后缀为 home 的规则")
-            return
-        }
-        cancelCategoryJobs()
-        val ruleMode = selectedRule?.ruleMode ?: AppRuleMode.VIDEO
-        val updated = _settings.value.copy(homeDataSource = config, ruleMode = ruleMode)
-        _settings.value = updated
-        viewModelScope.launch(Dispatchers.IO) { repo.saveSettings(updated) }
-        _homeState.update {
-            it.copy(items = emptyList(), videoHome = null, categoryStates = emptyMap(), currentPage = 1, error = null)
-        }
-        loadHomeFromConfig(page = 1, append = false)
-        showToast("首页数据源已保存")
-    }
-
-    private fun reloadHomeIfRuleSourceChanged() {
-        if (_settings.value.homeDataSource.mode == HomeDataSourceMode.RULE) {
-            loadHomeFromConfig(page = 1, append = false)
-        }
-    }
-
     fun refreshHome() {
-        println("11111")
-        cancelCategoryJobs()
-        loadHomeFromConfig(page = 1, append = false)
+        loadHome(page = 1, append = false)
     }
 
     fun loadNextHomePage() {
         val state = _homeState.value
         if (state.isLoading || state.isLoadingMore || !state.canLoadMore) return
-        if (!_settings.value.homeDataSource.isConfigured) return
-        loadHomeFromConfig(page = state.currentPage + 1, append = true)
+        // 「全部」页没有分页配置时不请求下一页
+        if (state.videoHome != null && !homePagingConfigured(activeHomeSource())) return
+        loadHome(page = state.currentPage + 1, append = true)
     }
 
-    private fun loadHomeFromConfig(page: Int, append: Boolean) {
-        val config = _settings.value.homeDataSource
-        when (config.mode) {
-            HomeDataSourceMode.NONE -> {
-                _homeState.update {
-                    it.copy(items = emptyList(), videoHome = null, categoryStates = emptyMap(), isLoading = false, isLoadingMore = false, error = null, currentPage = 1, needsConversion = false)
-                }
-            }
-            HomeDataSourceMode.RULE -> {
-                val rule = _rules.value.firstOrNull { it.id == config.ruleId && it.enabled }
-                if (rule == null) {
-                    _homeState.update {
-                        it.copy(
-                            items = emptyList(),
-                            isLoading = false,
-                            isLoadingMore = false,
-                            error = "首页指定的规则不存在或已停用，请重新配置首页数据源",
-                            needsConversion = false,
-                        )
-                    }
-                } else if (HomeModelConverter.ruleNeedsConversion(rule) && savedRuleConversion(rule.id) == null) {
-                    _homeState.update {
-                        it.copy(
-                            items = emptyList(),
-                            isLoading = false,
-                            isLoadingMore = false,
-                            error = null,
-                            needsConversion = true,
-                            selectedRuleId = rule.id,
-                        )
-                    }
-                } else {
-                    _homeState.update { it.copy(selectedRuleId = rule.id, selectedGroupLabel = rule.groupLabel, needsConversion = false) }
-                    fetchHomeRule(rule, page, append)
-                }
-            }
-            HomeDataSourceMode.API -> {
-                if (savedApiConversion() == null) {
-                    _homeState.update {
-                        it.copy(items = emptyList(), isLoading = false, isLoadingMore = false, error = null, needsConversion = true)
-                    }
-                } else {
-                    _homeState.update { it.copy(needsConversion = false) }
-                    fetchHomeApi(config, page, append)
-                }
-            }
-        }
+    /**
+     * 首页端点是否配置了分页：显式 paging=false 视为不分页；
+     * 否则看首页请求的 path / query / body 里是否有 ${page} / {pg} 这类页码占位符。
+     */
+    private fun homePagingConfigured(source: SiteSource?): Boolean {
+        val ep = source?.endpoint(SiteEndpointType.HOME) ?: return false
+        if (!ep.paging) return false
+        val req = ep.request
+        val texts = listOf(req.path, req.rawBody) + req.query.values + req.body.values
+        return texts.any { PAGE_PLACEHOLDER.containsMatchIn(it) }
     }
 
-    private fun fetchHomeRule(rule: SavedWebParserRule, page: Int, append: Boolean) {
-        viewModelScope.launch {
-            _homeState.update {
-                if (append) it.copy(isLoadingMore = true, error = null)
-                else it.copy(isLoading = true, error = null)
-            }
-            val (reqUrl, reqParams) = RuleMapper.buildPagedRequest(rule, page)
-            val result = WebParserHttpClient.runRule(
-                rule = rule,
-                overrideUrl = reqUrl,
-                overrideParams = reqParams,
-                userAgent = _settings.value.customUserAgent,
-            )
-            if (result.error != null) {
-                _homeState.update {
-                    it.copy(isLoading = false, isLoadingMore = false, error = result.error)
-                }
-                return@launch
-            }
-            if (!append) {
-                val videoHome = VideoHomeParser.parseFromRecords(result.records, result.finalUrl, rule, _rules.value)
-                if (videoHome != null) {
-                    applyVideoHome(videoHome, result.elapsedMs)
-                    return@launch
-                }
-            }
-            // 转换由外部（首页数据源配置）传入：有保存的转换模型就按它转换，否则按原生视频信息读取
-            val conversion = savedRuleConversion(rule.id)
-            val mapped = HomeModelConverter.convert(
-                result.records, conversion, result.finalUrl, rule.id, rule.name, rule.groupLabel,
-            )
-            applyHomeItems(mapped, page, append, result.elapsedMs, "未解析到内容（HTTP " + result.statusCode + "），可在规则测试中查看解析日志")
-        }
-    }
-
-    private fun fetchHomeApi(config: HomeDataSourceConfig, page: Int, append: Boolean) {
-        viewModelScope.launch {
-            _homeState.update {
-                if (append) it.copy(isLoadingMore = true, error = null)
-                else it.copy(isLoading = true, error = null)
-            }
-            val result = runCatching {
-                val start = System.currentTimeMillis()
-                val (body, url) = withContext(Dispatchers.IO) { fetchHomeApiBody(config, page) }
-                val videoHome = if (!append) VideoHomeParser.parseFromJson(body, url, null, _rules.value) else null
-                if (videoHome != null) {
-                    Triple(videoHome, emptyList<VideoItem>(), System.currentTimeMillis() - start)
-                } else {
-                    val records = HomeApiParser.parseRawRecords(body, config.listPath)
-                    val items = HomeModelConverter.convert(records, savedApiConversion(), url, "", "自定义接口")
-                    if (items.isEmpty()) throw IllegalStateException("接口请求成功，但转换后没有得到视频信息")
-                    Triple(null, items, System.currentTimeMillis() - start)
-                }
-            }
-            result.onSuccess { (videoHome, items, elapsed) ->
-                if (videoHome != null) {
-                    applyVideoHome(videoHome, elapsed)
-                } else {
-                    applyHomeItems(items, page, append, elapsed, "接口请求成功，但没有解析到视频条目")
-                }
-            }.onFailure { err ->
-                _homeState.update {
-                    it.copy(isLoading = false, isLoadingMore = false, error = err.message ?: "接口请求失败")
-                }
-            }
-        }
-    }
-
-    private fun applyVideoHome(videoHome: VideoHomeData, elapsed: Long) {
-        _homeState.update { state ->
-            state.copy(
-                items = emptyList(),
-                videoHome = videoHome,
-                categoryStates = emptyMap(),
-                currentPage = 1,
-                isLoading = false,
-                isLoadingMore = false,
-                lastElapsedMs = elapsed,
-                error = null,
-            )
-        }
-    }
-
-    /** 加载分类第 1 页：首次进入、切换筛选或下拉刷新 */
-    fun loadVideoHomeCategory(categoryName: String, force: Boolean = false, isRefresh: Boolean = false) {
-        val videoHome = _homeState.value.videoHome ?: return
-        val category = videoHome.categories.firstOrNull { it.name == categoryName } ?: return
-        val filterConfig = videoHome.filterFor(category.name)
-        val existing = _homeState.value.categoryStates[category.name]
-        val selectedFilters = existing?.selectedFilters.orEmpty()
-        val targetUrl = VideoHomeParser.buildFilterUrl(videoHome.baseUrl, category, filterConfig, selectedFilters)
-        if (!force && existing != null && existing.hasLoaded && existing.activeUrl == targetUrl && existing.error == null) {
+    private fun loadHome(page: Int, append: Boolean) {
+        val source = activeHomeSource()
+        if (source == null) {
+            homeJob?.cancel()
+            cancelCategoryJobs()
+            homeGeneration++
+            _homeState.value = HomeUiState()
             return
         }
-        if (targetUrl.isBlank()) {
-            updateCategoryState(category.name) {
-                it.copy(
-                    items = category.works, activeUrl = "", isLoading = false, isRefreshing = false,
-                    isLoadingMore = false, hasLoaded = true, error = null, currentPage = 1, canLoadMore = false,
+        syncRuleMode(source.mode)
+        homeJob?.cancel()
+        if (!append) {
+            cancelCategoryJobs()
+            homeGeneration++
+        }
+        homeJob = viewModelScope.launch {
+            val start = System.currentTimeMillis()
+            _homeState.update {
+                if (append) it.copy(isLoadingMore = true, error = null)
+                else it.copy(
+                    selectedSourceId = source.id,
+                    isLoading = true,
+                    isLoadingMore = false,
+                    error = null,
+                    currentPage = 1,
                 )
             }
-            return
-        }
-        val homeRule = _rules.value.firstOrNull { it.id == _settings.value.homeDataSource.ruleId }
-        val targetRule = VideoHomeParser.resolveCategoryRule(category, homeRule, _rules.value)
-        if (targetRule == null) {
-            updateCategoryState(category.name) {
-                it.copy(isLoading = false, isRefreshing = false, hasLoaded = true, error = "未找到可用的解析规则")
+            if (append) {
+                val generation = homeGeneration
+                // 首页（平铺或带分类区块的「全部」）后续页继续用首页端点，避免跑到分类端点
+                val res = SiteExecutor.fetchHome(
+                    source = source,
+                    page = page,
+                    userAgent = _settings.value.customUserAgent,
+                )
+                val elapsed = System.currentTimeMillis() - start
+                if (generation != homeGeneration) return@launch
+                res.fold(
+                    onSuccess = { homeData ->
+                        val currentHome = _homeState.value.videoHome
+                        if (currentHome != null) {
+                            val mergedHome = mergeVideoHomePage(currentHome, homeData)
+                            val added = mergedHome.hot.size - currentHome.hot.size +
+                                mergedHome.categories.sumOf { it.works.size } -
+                                currentHome.categories.sumOf { it.works.size }
+                            _homeState.update {
+                                it.copy(
+                                    videoHome = mergedHome,
+                                    items = mergedHome.hot,
+                                    currentPage = page,
+                                    isLoadingMore = false,
+                                    canLoadMore = added > 0,
+                                    lastElapsedMs = elapsed,
+                                )
+                            }
+                            return@fold
+                        }
+                        val newItems = homeData.hot
+                        val merged = (_homeState.value.items + newItems).distinctBy { it.url.ifBlank { it.id } }
+                        _homeState.update {
+                            it.copy(
+                                items = merged,
+                                currentPage = page,
+                                isLoadingMore = false,
+                                canLoadMore = newItems.isNotEmpty(),
+                                lastElapsedMs = elapsed,
+                            )
+                        }
+                    },
+                    onFailure = { e ->
+                        _homeState.update { it.copy(isLoadingMore = false, error = e.message ?: "加载失败") }
+                    },
+                )
+                return@launch
             }
-            return
+
+            val generation = homeGeneration
+            val res = SiteExecutor.fetchHome(source, page = 1, userAgent = _settings.value.customUserAgent)
+            if (generation != homeGeneration) return@launch
+            val elapsed = System.currentTimeMillis() - start
+            res.fold(
+                onSuccess = { homeData ->
+                    if (homeData.categories.isNotEmpty() || homeData.filters.isNotEmpty()) {
+                        val initialStates = homeData.categories.associate { cat ->
+                            cat.name to VideoHomeCategoryState(
+                                items = cat.works,
+                                activeUrl = cat.url,
+                                hasLoaded = cat.works.isNotEmpty(),
+                                canLoadMore = cat.works.isNotEmpty(),
+                            )
+                        }
+                        _homeState.update {
+                            it.copy(
+                                selectedSourceId = source.id,
+                                videoHome = homeData,
+                                items = homeData.hot,
+                                categoryStates = initialStates,
+                                currentPage = 1,
+                                isLoading = false,
+                                isLoadingMore = false,
+                                canLoadMore = !homeData.isEmpty && homePagingConfigured(source),
+                                error = if (homeData.isEmpty) "未解析到首页数据" else null,
+                                lastElapsedMs = elapsed,
+                            )
+                        }
+                    } else {
+                        _homeState.update {
+                            it.copy(
+                                selectedSourceId = source.id,
+                                videoHome = null,
+                                items = homeData.hot,
+                                categoryStates = emptyMap(),
+                                currentPage = 1,
+                                isLoading = false,
+                                isLoadingMore = false,
+                                canLoadMore = homeData.hot.isNotEmpty(),
+                                error = if (homeData.hot.isEmpty()) "未解析到列表数据" else null,
+                                lastElapsedMs = elapsed,
+                            )
+                        }
+                    }
+                },
+                onFailure = { e ->
+                    _homeState.update {
+                        it.copy(
+                            isLoading = false,
+                            isLoadingMore = false,
+                            error = e.message ?: "首页加载失败",
+                            lastElapsedMs = elapsed,
+                        )
+                    }
+                },
+            )
         }
-        categoryJobs[category.name]?.cancel()
-        val ua = _settings.value.customUserAgent
-        categoryJobs[category.name] = viewModelScope.launch {
-            updateCategoryState(category.name) { prev ->
-                prev.copy(
-                    items = if (prev.hasLoaded) prev.items else category.works,
-                    activeUrl = targetUrl,
+    }
+
+    /** 「全部」页的下一页：热门追加到热门，同名分类的作品追加到对应分类，新分类追加在后面，均按地址去重 */
+    private fun mergeVideoHomePage(current: VideoHomeData, next: VideoHomeData): VideoHomeData {
+        fun key(item: VideoItem) = item.url.ifBlank { item.id }
+        val hotKeys = current.hot.mapTo(HashSet()) { key(it) }
+        val hot = current.hot + next.hot.filter { hotKeys.add(key(it)) }
+        val categories = current.categories.map { cat ->
+            val incoming = next.categories.firstOrNull { it.name == cat.name } ?: return@map cat
+            val keys = cat.works.mapTo(HashSet()) { key(it) }
+            val extra = incoming.works.filter { keys.add(key(it)) }
+            if (extra.isEmpty()) cat else cat.copy(works = cat.works + extra)
+        }.toMutableList()
+        val known = current.categories.mapTo(HashSet()) { it.name }
+        categories += next.categories.filter { it.name !in known }
+        return current.copy(hot = hot, categories = categories)
+    }
+
+    fun loadVideoHomeCategory(categoryName: String, force: Boolean = false, isRefresh: Boolean = false) {
+        val home = _homeState.value.videoHome ?: return
+        val source = activeHomeSource() ?: return
+        val category = home.categories.firstOrNull { it.name == categoryName } ?: return
+        val currentState = _homeState.value.categoryStates[categoryName] ?: VideoHomeCategoryState()
+        if (!force && !isRefresh && (currentState.isLoading || (currentState.hasLoaded && currentState.items.isNotEmpty()))) return
+
+        val filterConfig = home.filterFor(categoryName)
+        val builtUrl = VideoHomeParser.buildFilterUrl(
+            baseUrl = source.baseUrl.ifBlank { home.baseUrl },
+            category = category,
+            filterConfig = filterConfig,
+            selectedFilters = currentState.selectedFilters,
+            page = 1,
+        )
+        categoryJobs[categoryName]?.cancel()
+        val generation = homeGeneration
+        categoryJobs[categoryName] = viewModelScope.launch {
+            updateCategoryState(categoryName) {
+                it.copy(
+                    activeUrl = builtUrl,
                     isLoading = !isRefresh,
                     isRefreshing = isRefresh,
                     isLoadingMore = false,
                     error = null,
                 )
             }
-            val result = WebParserHttpClient.runRule(
-                rule = targetRule,
-                overrideUrl = targetUrl,
-                overrideParams = emptyList(),
-                userAgent = ua,
+            val res = SiteExecutor.fetchCategory(
+                source = source,
+                categoryId = category.id,
+                overrideUrl = builtUrl.takeIf { it.isNotBlank() },
+                params = currentState.selectedFilters,
+                page = 1,
+                userAgent = _settings.value.customUserAgent,
             )
-            if (result.error != null) {
-                updateCategoryState(category.name) {
-                    it.copy(isLoading = false, isRefreshing = false, hasLoaded = true, error = result.error)
-                }
-                return@launch
-            }
-            val mapped = mapCategoryRecords(result.records, targetRule, result.finalUrl)
-            updateCategoryState(category.name) {
-                it.copy(
-                    items = mapped,
-                    activeUrl = targetUrl,
-                    isLoading = false,
-                    isRefreshing = false,
-                    hasLoaded = true,
-                    currentPage = 1,
-                    canLoadMore = mapped.isNotEmpty(),
-                    error = if (mapped.isEmpty()) "当前分类暂无内容" else null,
-                )
-            }
+            if (generation != homeGeneration) return@launch
+            res.fold(
+                onSuccess = { items ->
+                    updateCategoryState(categoryName) {
+                        it.copy(
+                            items = items,
+                            activeUrl = builtUrl,
+                            isLoading = false,
+                            isRefreshing = false,
+                            hasLoaded = true,
+                            currentPage = 1,
+                            canLoadMore = items.isNotEmpty(),
+                            error = if (items.isEmpty()) "该分类暂无数据" else null,
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    updateCategoryState(categoryName) {
+                        it.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            hasLoaded = true,
+                            error = e.message ?: "分类加载失败",
+                        )
+                    }
+                },
+            )
         }
     }
 
-    /** 上拉加载分类下一页，直到返回为空或没有新增 */
     fun loadNextVideoHomeCategoryPage(categoryName: String) {
-        val videoHome = _homeState.value.videoHome ?: return
-        val category = videoHome.categories.firstOrNull { it.name == categoryName } ?: return
-        val state = _homeState.value.categoryStates[category.name] ?: return
-        if (!state.canLoadMore || state.isLoading || state.isRefreshing || state.isLoadingMore) return
-        val nextPage = state.currentPage + 1
-        val targetUrl = VideoHomeParser.buildFilterUrl(
-            videoHome.baseUrl, category, videoHome.filterFor(category.name), state.selectedFilters, nextPage,
-        )
-        val homeRule = _rules.value.firstOrNull { it.id == _settings.value.homeDataSource.ruleId }
-        val targetRule = VideoHomeParser.resolveCategoryRule(category, homeRule, _rules.value) ?: return
-        if (targetUrl.isBlank()) return
-        val ua = _settings.value.customUserAgent
-        categoryJobs[category.name]?.cancel()
-        categoryJobs[category.name] = viewModelScope.launch {
-            updateCategoryState(category.name) { it.copy(isLoadingMore = true) }
-            val result = WebParserHttpClient.runRule(
-                rule = targetRule,
-                overrideUrl = targetUrl,
-                overrideParams = emptyList(),
-                userAgent = ua,
-            )
-            if (result.error != null) {
-                // 加载更多失败：保留已有列表
-                updateCategoryState(category.name) { it.copy(isLoadingMore = false) }
-                return@launch
-            }
-            val mapped = mapCategoryRecords(result.records, targetRule, result.finalUrl)
-            updateCategoryState(category.name) { prev ->
-                val seen = prev.items.mapTo(HashSet()) { it.url.ifBlank { it.id } }
-                val added = mapped.filter { seen.add(it.url.ifBlank { it.id }) }
-                prev.copy(
-                    items = prev.items + added,
-                    currentPage = nextPage,
-                    isLoadingMore = false,
-                    canLoadMore = mapped.isNotEmpty() && added.isNotEmpty(),
-                )
-            }
-        }
-    }
+        val home = _homeState.value.videoHome ?: return
+        val source = activeHomeSource() ?: return
+        val category = home.categories.firstOrNull { it.name == categoryName } ?: return
+        val currentState = _homeState.value.categoryStates[categoryName] ?: return
+        if (currentState.isLoading || currentState.isRefreshing || currentState.isLoadingMore || !currentState.canLoadMore) return
 
-    private fun mapCategoryRecords(
-        records: List<Map<String, Any?>>,
-        rule: SavedWebParserRule,
-        finalUrl: String,
-    ): List<VideoItem> {
-        val mapped = records.mapNotNull { RuleMapper.mapRecordToVideoItem(it, rule, finalUrl) }
-        if (mapped.isNotEmpty()) return mapped
-        val nested = VideoHomeParser.parseFromRecords(records, finalUrl, rule, _rules.value) ?: return mapped
-        return (nested.hot + nested.categories.flatMap { it.works }).distinctBy { it.id }
+        val nextPage = currentState.currentPage + 1
+        val filterConfig = home.filterFor(categoryName)
+        val builtUrl = VideoHomeParser.buildFilterUrl(
+            baseUrl = source.baseUrl.ifBlank { home.baseUrl },
+            category = category,
+            filterConfig = filterConfig,
+            selectedFilters = currentState.selectedFilters,
+            page = nextPage,
+        )
+        categoryJobs[categoryName]?.cancel()
+        val generation = homeGeneration
+        categoryJobs[categoryName] = viewModelScope.launch {
+            updateCategoryState(categoryName) { it.copy(isLoadingMore = true, error = null) }
+            val res = SiteExecutor.fetchCategory(
+                source = source,
+                categoryId = category.id,
+                overrideUrl = builtUrl.takeIf { it.isNotBlank() },
+                params = currentState.selectedFilters,
+                page = if (builtUrl.isNotBlank()) 1 else nextPage,
+                userAgent = _settings.value.customUserAgent,
+            )
+            if (generation != homeGeneration) return@launch
+            res.fold(
+                onSuccess = { newItems ->
+                    val existingKeys = currentState.items.mapTo(HashSet()) { it.url.ifBlank { it.id } }
+                    val unique = newItems.filter { it.url.ifBlank { it.id } !in existingKeys }
+                    updateCategoryState(categoryName) {
+                        it.copy(
+                            items = it.items + unique,
+                            currentPage = nextPage,
+                            isLoadingMore = false,
+                            canLoadMore = unique.isNotEmpty(),
+                        )
+                    }
+                },
+                onFailure = {
+                    updateCategoryState(categoryName) { it.copy(isLoadingMore = false) }
+                },
+            )
+        }
     }
 
     fun selectVideoHomeFilter(categoryName: String, paramKey: String, optionId: String) {
-        updateCategoryState(categoryName) { prev ->
-            val next = prev.selectedFilters.toMutableMap()
-            val trimmed = optionId.trim()
-            if (trimmed.isEmpty() || next[paramKey] == trimmed) {
-                next.remove(paramKey)
-            } else {
-                next[paramKey] = trimmed
-            }
-            prev.copy(selectedFilters = next)
+        updateCategoryState(categoryName) { state ->
+            val updated = state.selectedFilters.toMutableMap()
+            if (optionId.isBlank()) updated.remove(paramKey) else updated[paramKey] = optionId
+            state.copy(selectedFilters = updated)
         }
         loadVideoHomeCategory(categoryName, force = true)
     }
 
-    private fun updateCategoryState(categoryName: String, transform: (VideoHomeCategoryState) -> VideoHomeCategoryState) {
+    private fun updateCategoryState(
+        categoryName: String,
+        transform: (VideoHomeCategoryState) -> VideoHomeCategoryState,
+    ) {
         _homeState.update { state ->
-            val current = state.categoryStates[categoryName] ?: VideoHomeCategoryState()
-            state.copy(categoryStates = state.categoryStates + (categoryName to transform(current)))
+            val next = state.categoryStates.toMutableMap()
+            next[categoryName] = transform(next[categoryName] ?: VideoHomeCategoryState())
+            state.copy(categoryStates = next)
         }
     }
 
-    private fun applyHomeItems(mapped: List<VideoItem>, page: Int, append: Boolean, elapsed: Long, emptyMessage: String) {
-        _homeState.update { state ->
-            val merged = if (append) (state.items + mapped).distinctBy { it.id } else mapped
-            val added = merged.size - state.items.size
-            state.copy(
-                items = merged,
-                canLoadMore = if (append) mapped.isNotEmpty() && added > 0 else merged.isNotEmpty(),
-                videoHome = if (append) state.videoHome else null,
-                categoryStates = if (append) state.categoryStates else emptyMap(),
-                currentPage = if (mapped.isNotEmpty()) page else state.currentPage,
-                isLoading = false,
-                isLoadingMore = false,
-                lastElapsedMs = elapsed,
-                error = if (merged.isEmpty()) emptyMessage else null,
-            )
-        }
-    }
 
-    suspend fun testHomeDataSource(config: HomeDataSourceConfig): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
-            when (config.mode) {
-                HomeDataSourceMode.NONE -> throw IllegalArgumentException("请先选择数据源类型")
-                HomeDataSourceMode.RULE -> {
-                    val rule = _rules.value.firstOrNull { it.id == config.ruleId }
-                        ?: throw IllegalArgumentException("请选择一条规则")
-                    require(rule.isHomeRule) { "首页数据源只支持后缀为 home 的规则" }
-                    val (reqUrl, reqParams) = RuleMapper.buildPagedRequest(rule, 1)
-                    val result = WebParserHttpClient.runRule(rule, reqUrl, reqParams, _settings.value.customUserAgent)
-                    if (result.error != null) throw IllegalStateException(result.error)
-                    val videoHome = VideoHomeParser.parseFromRecords(result.records, result.finalUrl, rule, _rules.value)
-                    if (videoHome != null) {
-                        val count = videoHome.hot.size + videoHome.categories.sumOf { it.works.size }
-                        if (count > 0) count else videoHome.categories.size
-                    } else {
-                        val mapped = result.records.mapNotNull { RuleMapper.mapRecordToVideoItem(it, rule, result.finalUrl) }
-                        if (mapped.isEmpty()) throw IllegalStateException("规则请求成功，但没有解析到视频条目")
-                        mapped.size
-                    }
-                }
-                HomeDataSourceMode.API -> {
-                    require(config.apiUrl.isNotBlank()) { "请填写接口地址" }
-                    val conversion = savedApiConversion()
-                    if (conversion == null) {
-                        val count = requestHomeApiRaw(config).third.size
-                        if (count == 0) throw IllegalStateException("接口请求成功，但没有解析到列表")
-                        count
-                    } else {
-                        requestHomeApi(config, 1, conversion).first.size
-                    }
-                }
-            }
-        }
-    }
-
-    private suspend fun requestHomeApiRaw(config: HomeDataSourceConfig): Triple<String, String, List<Map<String, Any?>>> {
-        val (body, url) = fetchHomeApiBody(config, 1)
-        return Triple(url, body, HomeApiParser.parseRawRecords(body, config.listPath))
-    }
-
-    private fun fetchHomeApiBody(config: HomeDataSourceConfig, page: Int): Pair<String, String> {
-        val url = config.apiUrl.trim().replace("{page}", page.toString())
-        require(url.startsWith("http://") || url.startsWith("https://")) { "接口地址需要以 http:// 或 https:// 开头" }
-        val builder = Request.Builder()
-            .url(url)
-            .header("User-Agent", _settings.value.customUserAgent.ifBlank { AppSettings.DEFAULT_UA })
-            .header("Accept", "application/json,text/plain,*/*")
-        config.apiHeaders.lines().forEach { line ->
-            val idx = line.indexOf(':')
-            if (idx > 0) {
-                val key = line.substring(0, idx).trim()
-                val value = line.substring(idx + 1).trim()
-                if (key.isNotEmpty()) builder.header(key, value)
-            }
-        }
-        val method = config.apiMethod.uppercase().ifBlank { "GET" }
-        if (method == "POST") {
-            val bodyText = config.apiBody.replace("{page}", page.toString())
-            val trimmed = bodyText.trim()
-            val media = if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-                "application/json; charset=utf-8"
-            } else {
-                "application/x-www-form-urlencoded"
-            }
-            builder.post(bodyText.toRequestBody(media.toMediaTypeOrNull()))
-        } else {
-            builder.get()
-        }
-        val client = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
-        val body = client.newCall(builder.build()).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IllegalStateException("HTTP " + resp.code)
-            text
-        }
-        return body to url
-    }
-
-    private suspend fun requestHomeApi(config: HomeDataSourceConfig, page: Int, conversion: HomeConversionModel?): Pair<List<VideoItem>, Long> {
-        val start = System.currentTimeMillis()
-        val (body, url) = fetchHomeApiBody(config, page)
-        val records = HomeApiParser.parseRawRecords(body, config.listPath)
-        val items = HomeModelConverter.convert(records, conversion, url, "", "自定义接口")
-        if (items.isEmpty()) throw IllegalStateException("接口请求成功，但转换后没有得到视频信息")
-        return items to (System.currentTimeMillis() - start)
-    }
-
-    // ==================== Search ====================
+    // ==================== Search / Unified List ====================
 
     fun updateSearchQuery(query: String) {
         _searchState.update { it.copy(query = query) }
     }
 
-    private var searchJob: kotlinx.coroutines.Job? = null
-    private var searchSerial = 0
+    fun searchableSources(): List<SiteSource> =
+        _sources.value.filter { it.enabled && (
+            it.hasEndpoint(SiteEndpointType.SEARCH) ||
+                it.hasEndpoint(SiteEndpointType.CATEGORY) ||
+                it.lists.isNotEmpty()
+            ) }
 
-    /** 当前搜索范围对应的规则。选中单条规则时就是它；分组或全部时取各组的搜索规则（排除首页 home 规则）。 */
-    fun searchScopeRules(scope: SearchUiState = _searchState.value): List<SavedWebParserRule> {
-        val enabled = _rules.value.filter { it.enabled && !it.isHomeRule }
-        val allGroups = _siteGroups.value
-        return when {
-            scope.searchRuleId.isNotBlank() -> enabled.filter { it.id == scope.searchRuleId }
-            scope.searchGroupLabel.isNotBlank() -> {
-                val group = allGroups.firstOrNull { it.label == scope.searchGroupLabel }
-                listOfNotNull(
-                    group?.searchRule?.takeIf { !it.isHomeRule }
-                        ?: group?.rules?.firstOrNull { it.enabled && !it.isHomeRule && it.isListCapable },
-                )
-            }
-            else -> allGroups.mapNotNull { it.searchRule?.takeIf { r -> !r.isHomeRule } }
-                .ifEmpty { enabled.filter { it.isListCapable } }
+    fun selectSearchScope(all: Boolean, sourceId: String = "") {
+        if (_searchState.value.fixedMode) return
+        val source = if (all) null else _sources.value.firstOrNull { it.id == sourceId }
+        _searchState.update {
+            it.copy(
+                searchAllSources = all,
+                searchSourceId = if (all) "" else sourceId,
+                listTarget = when {
+                    all -> "search"
+                    source != null -> source.preferredListTarget(it.listTarget)
+                    else -> it.listTarget
+                },
+                selectedSortId = "",
+                selectedFilters = emptyMap(),
+                overrideUrl = "",
+                results = emptyList(),
+                hasLoaded = false,
+                error = null,
+            )
+        }
+        if (source != null) {
+            syncRuleMode(source.mode)
+            maybeAutoloadList()
         }
     }
 
-    fun selectSearchScope(all: Boolean, ruleId: String = "", groupLabel: String = "") {
-        val current = _searchState.value
-        if (current.searchAllSources == all && current.searchRuleId == ruleId && current.searchGroupLabel == groupLabel) return
-        searchJob?.cancel()
-        searchSerial++
-        val single = ruleId.isNotBlank()
-        val rule = if (single) _rules.value.firstOrNull { it.id == ruleId && !it.isHomeRule } else null
-        if (single && rule == null) return
-        val keepKeyword = rule == null || SearchRuleCapabilities.hasSearchField(rule)
-        _searchState.value = current.copy(
-            searchAllSources = all,
-            searchRuleId = ruleId,
-            searchGroupLabel = groupLabel,
-            query = if (keepKeyword) current.query else "",
-            isSearching = false,
-            isLoadingMore = false,
-            results = emptyList(),
-            error = null,
-            currentPage = 1,
-            canLoadMore = false,
+    fun selectListTarget(target: String) {
+        if (_searchState.value.fixedMode) return
+        _searchState.update {
+            it.copy(
+                listTarget = target,
+                searchAllSources = false,
+                selectedSortId = "",
+                selectedFilters = emptyMap(),
+                overrideUrl = "",
+                results = emptyList(),
+                hasLoaded = false,
+                error = null,
+            )
+        }
+        maybeAutoloadList()
+    }
+
+    fun selectSearchSort(optionId: String) {
+        _searchState.update { it.copy(selectedSortId = optionId) }
+        loadSearchPage(page = 1, append = false)
+    }
+
+    fun selectSearchFilter(key: String, optionId: String) {
+        _searchState.update { st ->
+            val next = st.selectedFilters.toMutableMap()
+            if (optionId.isBlank()) next.remove(key) else next[key] = optionId
+            // 列表筛选里切换了分类维度：以新选的分类为准
+            val mapKeys = resolveSearchEndpoint(st)?.categoryFilterMap?.keys.orEmpty()
+            val base = if (key.lowercase() in setOf("type", "t", "tid", "category", "cid", "cat") || optionId in mapKeys) {
+                st.copy(categoryTypeId = optionId, categoryName = "")
+            } else st
+            val source = _sources.value.firstOrNull { it.id == st.searchSourceId }
+            val ep = resolveSearchEndpoint(st)
+            if (source == null || ep == null) return@update base.copy(selectedFilters = next)
+            val before = resolvedListFilters(st)
+            val after = resolvedListFilters(base.copy(selectedFilters = next))
+            if (after == before) return@update base.copy(selectedFilters = next)
+            // 切换分类后换用新分类的筛选组，清掉新组里不存在的已选值
+            val kept = next.filter { (k, value) ->
+                k == key || after.any { g -> g.key == k && (value.isBlank() || g.options.any { it.id == value }) }
+            }
+            base.copy(selectedFilters = kept)
+        }
+        loadSearchPage(page = 1, append = false)
+    }
+
+    /** 当前列表按分类解析出的筛选组 */
+    fun resolvedListFilters(state: SearchUiState = _searchState.value): List<SiteListFilter> {
+        val source = _sources.value.firstOrNull { it.id == state.searchSourceId } ?: return emptyList()
+        val ep = resolveSearchEndpoint(state) ?: return emptyList()
+        val (id, name) = currentCategoryIdentity(state, ep)
+        return resolveCategoryFilters(source, ep, id, name)
+    }
+
+    /** 当前分类：优先 categoryTypeId，其次已选筛选里的分类维度，最后分类名称 */
+    private fun currentCategoryIdentity(state: SearchUiState, ep: SiteEndpoint): Pair<String, String> {
+        val map = ep.categoryFilterMap
+        val categoryKeys = setOf("type", "t", "tid", "category", "cid", "cat")
+        val selectedCategory = state.selectedFilters.entries.firstOrNull { (k, value) ->
+            value.isNotBlank() && (k.lowercase() in categoryKeys || value in map)
+        }?.value.orEmpty()
+        val id = state.categoryTypeId.ifBlank { selectedCategory }
+        val name = state.categoryName.ifBlank {
+            ep.filters.firstOrNull { it.key.lowercase() in categoryKeys }
+                ?.options?.firstOrNull { it.id == selectedCategory }?.name.orEmpty()
+        }
+        return id to name
+    }
+
+    /** 首页「更多」进入固定列表模式 */
+    fun openFixedList(
+        sourceId: String,
+        title: String,
+        listTarget: String = "category",
+        overrideUrl: String = "",
+        initialFilters: Map<String, String> = emptyMap(),
+        categoryTypeId: String = "",
+    ) {
+        if (!_searchState.value.fixedMode) {
+            savedSearchSnapshot = _searchState.value
+        }
+        val source = _sources.value.firstOrNull { it.id == sourceId }
+        if (source != null) syncRuleMode(source.mode)
+        val filters = initialFilters.toMutableMap()
+        if (categoryTypeId.isNotBlank() && !filters.containsKey("type")) {
+            filters["type"] = categoryTypeId
+        }
+        // 首页带来的筛选只保留在新分类筛选组里仍存在的选项
+        if (source != null) {
+            val target = SearchUiState(searchAllSources = false, searchSourceId = sourceId, listTarget = listTarget, fixedTitle = title)
+            val ep = resolveSearchEndpoint(target)
+            if (ep != null) {
+                val group = resolveCategoryFilters(source, ep, categoryTypeId, title)
+                val kept = filters.filter { (k, value) ->
+                    k == "type" || group.any { g -> g.key == k && (value.isBlank() || g.options.any { it.id == value }) }
+                }
+                filters.clear()
+                filters.putAll(kept)
+            }
+        }
+        _searchState.value = SearchUiState(
+            fixedMode = true,
+            fixedTitle = title,
+            searchAllSources = false,
+            searchSourceId = sourceId,
+            listTarget = listTarget,
+            selectedFilters = filters,
+            overrideUrl = overrideUrl,
+            categoryTypeId = categoryTypeId,
+            categoryName = title,
             hasLoaded = false,
         )
-        syncRuleMode(
-            when {
-                rule != null -> rule.ruleMode
-                groupLabel.isNotBlank() -> AppRuleMode.fromPrefix(groupLabel)
-                else -> AppRuleMode.VIDEO
-            },
-        )
-        if (rule != null && !SearchRuleCapabilities.hasSearchField(rule)) {
-            loadSearchPage(page = 1, append = false)
-        } else if (keepKeyword && current.query.isNotBlank() && rule != null) {
-            loadSearchPage(page = 1, append = false)
-        }
+        loadSearchPage(page = 1, append = false)
+    }
+
+    fun resetSearchToDiscoverMode() {
+        _searchState.value = SearchUiState()
     }
 
     fun executeSearch(keywordOverride: String? = null) {
-        val kw = (keywordOverride ?: _searchState.value.query).trim()
-        val scope = _searchState.value
-        val single = scope.searchRuleId.isNotBlank()
-        val rule = if (single) _rules.value.firstOrNull { it.id == scope.searchRuleId } else null
-        if (rule != null && !SearchRuleCapabilities.hasSearchField(rule)) {
-            loadSearchPage(page = 1, append = false)
+        val st = _searchState.value
+        val ep = resolveSearchEndpoint(st)
+        val needsKeyword = ep?.effectiveSearchable(st.listTarget == "search") == true
+        val kw = (keywordOverride ?: st.query).trim()
+        if (needsKeyword && kw.isBlank()) {
+            showToast("请输入搜索关键词")
             return
         }
-        if (kw.isEmpty()) return
-        _searchState.update { it.copy(query = kw) }
-        val updatedHistory = (listOf(kw) + _searchHistory.value.filter { it != kw }).take(20)
-        _searchHistory.value = updatedHistory
-        viewModelScope.launch(Dispatchers.IO) { repo.saveSearchHistory(updatedHistory) }
+        if (kw.isNotBlank()) {
+            _searchState.update { it.copy(query = kw) }
+            val updatedHistory = (listOf(kw) + _searchHistory.value.filter { it != kw }).take(20)
+            _searchHistory.value = updatedHistory
+            viewModelScope.launch(Dispatchers.IO) { repo.saveSearchHistory(updatedHistory) }
+        }
         loadSearchPage(page = 1, append = false)
     }
 
     fun loadNextSearchPage() {
-        val state = _searchState.value
-        if (state.isSearching || state.isLoadingMore || !state.canLoadMore) return
-        loadSearchPage(page = state.currentPage + 1, append = true)
+        val st = _searchState.value
+        if (st.isSearching || st.isLoadingMore || !st.canLoadMore) return
+        val ep = resolveSearchEndpoint(st)
+        if (ep?.paging == false) return
+        loadSearchPage(page = st.currentPage + 1, append = true)
     }
 
     fun reloadSearch() {
-        loadSearchPage(page = 1, append = false)
+        loadSearchPage(page = 1, append = false, refreshing = true)
     }
 
-    private fun loadSearchPage(page: Int, append: Boolean) {
-        searchJob?.cancel()
-        val serial = ++searchSerial
-        searchJob = viewModelScope.launch {
-            val scope = _searchState.value
-            val targets = searchScopeRules(scope)
+    private fun maybeAutoloadList() {
+        val st = _searchState.value
+        if (st.searchAllSources) return
+        val ep = resolveSearchEndpoint(st) ?: return
+        val searchable = ep.effectiveSearchable(st.listTarget == "search")
+        if (!searchable) loadSearchPage(page = 1, append = false)
+    }
+
+    fun resolveSearchEndpoint(state: SearchUiState = _searchState.value): SiteEndpoint? {
+        val source = if (state.searchAllSources) null
+        else _sources.value.firstOrNull { it.id == state.searchSourceId }
+        if (source == null) return null
+        return when {
+            state.listTarget.startsWith("list:") ->
+                source.list(state.listTarget.removePrefix("list:"))?.asEndpoint()
+            state.listTarget == "category" ->
+                source.endpoint(SiteEndpointType.CATEGORY) ?: source.endpoint(SiteEndpointType.HOME)
+            else -> source.endpoint(SiteEndpointType.SEARCH)
+        }
+    }
+
+    private fun buildListParams(state: SearchUiState, endpoint: SiteEndpoint?): Map<String, String> {
+        val params = linkedMapOf<String, String>()
+        if (state.query.isNotBlank()) params["keyword"] = state.query.trim()
+        val sortCfg = endpoint?.sort
+        if (sortCfg != null) {
+            val id = state.selectedSortId.ifBlank { sortCfg.options.firstOrNull()?.id.orEmpty() }
+            if (id.isNotBlank()) params[sortCfg.param.ifBlank { "sort" }] = id
+        }
+        state.selectedFilters.forEach { (k, v) -> if (k.isNotBlank()) params[k] = v }
+        return params
+    }
+
+    private fun loadSearchPage(page: Int, append: Boolean, refreshing: Boolean = false) {
+        val state = _searchState.value
+        val ua = _settings.value.customUserAgent
+
+        if (state.searchAllSources && !state.fixedMode && state.listTarget == "search") {
+            val targets = searchableSources().filter { it.hasEndpoint(SiteEndpointType.SEARCH) }
             if (targets.isEmpty()) {
                 _searchState.update {
-                    it.copy(isSearching = false, isLoadingMore = false, results = emptyList(), hasLoaded = true, error = "尚未导入可用的规则")
+                    it.copy(error = "没有可用的搜索站点源", isSearching = false, isLoadingMore = false, isRefreshing = false, hasLoaded = true)
                 }
-                return@launch
+                return
             }
-            val single = scope.searchRuleId.isNotBlank()
-            val kw = scope.query.trim()
-            _searchState.update {
-                if (append) it.copy(isLoadingMore = true)
-                else it.copy(isSearching = true, error = null, results = emptyList(), currentPage = 1, canLoadMore = false)
-            }
-            val ua = _settings.value.customUserAgent
-            val outcomes = withContext(Dispatchers.IO) {
-                targets.map { rule ->
+            searchJob?.cancel()
+            searchJob = viewModelScope.launch {
+                _searchState.update {
+                    when {
+                        refreshing -> it.copy(isRefreshing = true, error = null)
+                        append -> it.copy(isLoadingMore = true, error = null)
+                        else -> it.copy(isSearching = true, isLoadingMore = false, isRefreshing = false, error = null, currentPage = 1, hasLoaded = true)
+                    }
+                }
+                val results = targets.map { src ->
                     async {
-                        val keyword = if (SearchRuleCapabilities.hasSearchField(rule)) kw else ""
-                        val (url, params) = SearchRuleCapabilities.buildRequest(rule, keyword, page)
-                        val res = WebParserHttpClient.runRule(rule, url, params, ua)
-                        Triple(rule, res.error, res.records.mapNotNull { rec ->
-                            RuleMapper.mapRecordToVideoItem(rec, rule, res.finalUrl)
-                        })
+                        SiteExecutor.search(src, state.query, page = page, userAgent = ua)
                     }
                 }.awaitAll()
-            }
-            if (serial != searchSerial) return@launch
-            val fetched = outcomes.flatMap { it.third }
-            val errors = outcomes.mapNotNull { it.second }
-            _searchState.update { state ->
+                val collected = results.flatMap { it.getOrDefault(emptyList()) }
+                val firstError = results.firstOrNull { it.isFailure }?.exceptionOrNull()?.message
                 val merged = if (append) {
-                    val seen = state.results.map { it.sourceRuleId + ":" + it.id }.toHashSet()
-                    state.results + fetched.filter { (it.sourceRuleId + ":" + it.id) !in seen }
-                } else fetched
-                val added = if (append) merged.size - state.results.size else fetched.size
-                val paged = single && SearchRuleCapabilities.supportsPaging(targets.first())
-                val error = when {
-                    merged.isNotEmpty() -> null
-                    errors.isNotEmpty() -> "请求失败：" + errors.first()
-                    kw.isNotBlank() && targets.any { SearchRuleCapabilities.hasSearchField(it) } -> "未搜索到与「" + kw + "」相关的结果"
-                    else -> "没有解析到内容"
+                    val keys = _searchState.value.results.mapTo(HashSet()) { it.sourceRuleId + ":" + it.url.ifBlank { it.id } }
+                    val fresh = collected.filter { it.sourceRuleId + ":" + it.url.ifBlank { it.id } !in keys }
+                    _searchState.value.results + fresh
+                } else {
+                    collected.distinctBy { it.sourceRuleId + ":" + it.url.ifBlank { it.id } }
                 }
-                state.copy(
+                val addedCount = if (append) merged.size - _searchState.value.results.size else merged.size
+                _searchState.update {
+                    it.copy(
+                        isSearching = false,
+                        isLoadingMore = false,
+                        isRefreshing = false,
+                        results = merged,
+                        currentPage = page,
+                        canLoadMore = addedCount > 0,
+                        error = if (merged.isEmpty()) (firstError ?: "未找到相关结果") else null,
+                    )
+                }
+            }
+            return
+        }
+
+        val source = _sources.value.firstOrNull { it.id == state.searchSourceId && it.enabled }
+        val endpoint = resolveSearchEndpoint(state)
+        if (source == null || endpoint == null) {
+            _searchState.update {
+                it.copy(error = "没有可用的列表配置", isSearching = false, isLoadingMore = false, isRefreshing = false, hasLoaded = true)
+            }
+            return
+        }
+
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            _searchState.update {
+                when {
+                    refreshing -> it.copy(isRefreshing = true, error = null)
+                    append -> it.copy(isLoadingMore = true, error = null)
+                    else -> it.copy(isSearching = true, isLoadingMore = false, isRefreshing = false, error = null, currentPage = 1, hasLoaded = true)
+                }
+            }
+            val params = buildListParams(state, endpoint)
+            val override = state.overrideUrl.takeIf { it.isNotBlank() }
+            val result = SiteExecutor.fetchConfiguredList(
+                source = source,
+                endpoint = endpoint,
+                params = params,
+                overrideUrl = override,
+                page = page,
+                userAgent = ua,
+                logLabel = state.listTarget,
+            )
+            val collected = result.getOrDefault(emptyList())
+            val merged = if (append) {
+                val keys = _searchState.value.results.mapTo(HashSet()) { it.sourceRuleId + ":" + it.url.ifBlank { it.id } }
+                _searchState.value.results + collected.filter { it.sourceRuleId + ":" + it.url.ifBlank { it.id } !in keys }
+            } else {
+                collected
+            }
+            val addedCount = if (append) merged.size - _searchState.value.results.size else merged.size
+            val pagingEnabled = endpoint.paging
+            _searchState.update {
+                it.copy(
                     isSearching = false,
                     isLoadingMore = false,
+                    isRefreshing = false,
                     results = merged,
-                    currentPage = if (!append || added > 0) page else state.currentPage,
-                    canLoadMore = paged && fetched.isNotEmpty() && added > 0,
-                    hasLoaded = true,
-                    error = if (append) null else error,
+                    currentPage = page,
+                    canLoadMore = pagingEnabled && addedCount > 0,
+                    error = if (merged.isEmpty()) (result.exceptionOrNull()?.message ?: "未找到相关结果") else null,
                 )
             }
         }
@@ -847,263 +881,172 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) { repo.saveSearchHistory(emptyList()) }
     }
 
-    // ==================== Detail ====================
+    // ==================== Detail & Actor Profile ====================
 
-    private val _userProfileState = MutableStateFlow(UserProfileUiState())
-    val userProfileState: StateFlow<UserProfileUiState> = _userProfileState.asStateFlow()
+    fun openVideoDetail(item: VideoItem, explicitSourceId: String? = null) {
+        val targetId = explicitSourceId?.takeIf { it.isNotBlank() }
+            ?: item.sourceRuleId.takeIf { it.isNotBlank() }
+            ?: item.groupLabel
+        val source = _sources.value.firstOrNull { it.id == targetId && it.hasEndpoint(SiteEndpointType.DETAIL) }
+            ?: _sources.value.firstOrNull { it.enabled && it.hasEndpoint(SiteEndpointType.DETAIL) }
+        if (source != null) syncRuleMode(source.mode)
 
-    /** 详情页点击演员/用户：优先用同分组的用户详情规则打开用户页，否则用同分组搜索规则按名字查找 */
-    fun openUserProfile(actor: ActorItem, groupLabel: String) {
-        _userProfileState.value = UserProfileUiState(actor = actor, groupLabel = groupLabel, isLoading = true)
-        loadUserProfile(actor, groupLabel)
+        detailHistoryJob?.cancel()
+        detailHistoryJob = viewModelScope.launch {
+            delay(3000L)
+            recordHistoryEntry(item)
+        }
+
+        if (source == null) {
+            _detailState.value = DetailUiState(
+                baseItem = item,
+                detail = null,
+                isLoading = false,
+                error = "未找到可用的详情端点，请在规则管理中导入站点源 v2",
+            )
+            return
+        }
+        detailJob?.cancel()
+        detailJob = viewModelScope.launch {
+            _detailState.value = DetailUiState(
+                baseItem = item,
+                detail = null,
+                isLoading = true,
+                selectedSourceId = source.id,
+            )
+            val res = SiteExecutor.fetchDetail(source, item, userAgent = _settings.value.customUserAgent)
+            res.fold(
+                onSuccess = { detail ->
+                    _detailState.update { it.copy(detail = detail, isLoading = false, error = null) }
+                },
+                onFailure = { e ->
+                    _detailState.update { it.copy(isLoading = false, error = e.message ?: "详情加载失败") }
+                },
+            )
+        }
+    }
+
+    fun openUserProfile(actor: ActorItem, sourceId: String) {
+        val source = _sources.value.firstOrNull { it.id == sourceId }
+        if (source != null) syncRuleMode(source.mode)
+        _userProfileState.value = UserProfileUiState(
+            actor = actor,
+            sourceId = sourceId,
+            info = actor,
+            isLoading = true,
+            sourceName = source?.name.orEmpty(),
+        )
+        loadUserProfile(actor, sourceId)
     }
 
     fun reloadUserProfile() {
-        val state = _userProfileState.value
-        val actor = state.actor ?: return
-        _userProfileState.value = state.copy(isLoading = true, error = null)
-        loadUserProfile(actor, state.groupLabel)
+        val st = _userProfileState.value
+        val actor = st.actor ?: return
+        loadUserProfile(actor, st.sourceId)
     }
 
-    private fun loadUserProfile(actor: ActorItem, groupLabel: String) {
-        viewModelScope.launch {
-            val enabled = _rules.value.filter { it.enabled }
-            val group = _siteGroups.value.firstOrNull { it.label == groupLabel }
-            val groupRules = group?.rules?.filter { it.enabled }.orEmpty()
-            fun pick(role: RuleRole): SavedWebParserRule? =
-                groupRules.firstOrNull { it.role == role } ?: enabled.firstOrNull { it.role == role }
-            val userRule = if (actor.url.isNotBlank()) pick(RuleRole.USER_DETAIL) else null
-            if (userRule != null) {
-                val res = WebParserHttpClient.runRule(
-                    rule = userRule,
-                    overrideUrl = actor.url,
-                    userAgent = _settings.value.customUserAgent,
-                )
-                val first = res.records.firstOrNull()
-                if (res.error == null && first != null) {
-                    fun str(key: String): String = (first[key] as? String)?.trim().orEmpty()
-                    val info = actor.copy(
-                        name = str("name").ifBlank { actor.name },
-                        pic = WebParserEngine.resolveUrl(str("pic"), res.finalUrl).ifBlank { actor.pic },
-                        alias = str("alias").ifBlank { actor.alias },
-                        desc = str("desc").ifBlank { actor.desc },
-                        age = str("age").ifBlank { actor.age },
-                        height = str("height").ifBlank { actor.height },
-                        measure = str("measure").ifBlank { actor.measure },
-                        videos = str("videos").ifBlank { actor.videos },
-                    )
-                    val works = RuleMapper.mapRecordToVideoDetail(
-                        VideoItem(id = actor.name, name = actor.name, groupLabel = groupLabel),
-                        first,
-                        userRule,
-                        res.finalUrl,
-                    ).relatedWorks
-                    _userProfileState.update {
-                        it.copy(
-                            info = info,
-                            works = works,
-                            isLoading = false,
-                            ruleName = userRule.name,
-                            fromSearch = false,
-                            error = if (works.isEmpty()) "用户详情规则「" + userRule.name + "」没有解析到作品" else null,
+    private fun loadUserProfile(actor: ActorItem, sourceId: String) {
+        val source = _sources.value.firstOrNull { it.id == sourceId }
+        userProfileJob?.cancel()
+        userProfileJob = viewModelScope.launch {
+            if (source != null && source.hasEndpoint(SiteEndpointType.USER_DETAIL) && actor.url.isNotBlank()) {
+                val res = SiteExecutor.fetchUserDetail(source, actor.url, _settings.value.customUserAgent)
+                res.fold(
+                    onSuccess = { (finalUrl, first) ->
+                        fun str(key: String): String = (first[key] as? String)?.trim().orEmpty()
+                        val info = actor.copy(
+                            name = str("name").ifBlank { actor.name },
+                            pic = WebParserEngine.resolveUrl(str("pic"), finalUrl).ifBlank { actor.pic },
+                            alias = str("alias").ifBlank { actor.alias },
+                            desc = str("desc").ifBlank { actor.desc },
+                            age = str("age").ifBlank { actor.age },
+                            height = str("height").ifBlank { actor.height },
+                            measure = str("measure").ifBlank { actor.measure },
+                            videos = str("videos").ifBlank { actor.videos },
                         )
-                    }
-                    return@launch
-                }
-            }
-            val searchRule = if (actor.name.isNotBlank()) pick(RuleRole.SEARCH) else null
-            if (searchRule != null) {
-                val (reqUrl, reqParams) = RuleMapper.buildSearchRequest(searchRule, actor.name)
-                val res = WebParserHttpClient.runRule(
-                    rule = searchRule,
-                    overrideUrl = reqUrl,
-                    overrideParams = reqParams,
-                    userAgent = _settings.value.customUserAgent,
+                        val rawWorks = (first["works"] as? List<*>)?.filterIsInstance<Map<String, Any?>>().orEmpty()
+                        val works = rawWorks.mapNotNull { RuleMapper.mapRecordToVideoItem(it, source, finalUrl) }
+                        _userProfileState.update {
+                            it.copy(info = info, works = works, isLoading = false, error = null, fromSearch = false)
+                        }
+                    },
+                    onFailure = { e ->
+                        _userProfileState.update { it.copy(isLoading = false, error = e.message ?: "演员详情加载失败") }
+                    },
                 )
-                val works = if (res.error == null) {
-                    res.records.mapNotNull { RuleMapper.mapRecordToVideoItem(it, searchRule, res.finalUrl) }
-                        .map { it.copy(groupLabel = it.groupLabel.ifBlank { groupLabel }) }
-                } else emptyList()
-                _userProfileState.update {
-                    it.copy(
-                        works = works,
-                        isLoading = false,
-                        ruleName = searchRule.name,
-                        fromSearch = true,
-                        error = when {
-                            res.error != null -> "搜索失败：" + res.error
-                            works.isEmpty() -> "没有搜索到「" + actor.name + "」的相关作品"
-                            else -> null
-                        },
-                    )
-                }
-                return@launch
-            }
-            _userProfileState.update {
-                it.copy(
-                    isLoading = false,
-                    error = if (actor.url.isBlank()) "该用户没有链接，且没有可用的搜索规则" else "没有可用的用户详情规则或搜索规则",
+            } else if (source != null && source.hasEndpoint(SiteEndpointType.SEARCH)) {
+                val res = SiteExecutor.search(source, actor.name, page = 1, userAgent = _settings.value.customUserAgent)
+                res.fold(
+                    onSuccess = { works ->
+                        _userProfileState.update {
+                            it.copy(works = works, isLoading = false, error = if (works.isEmpty()) "未找到相关作品" else null, fromSearch = true)
+                        }
+                    },
+                    onFailure = { e ->
+                        _userProfileState.update { it.copy(isLoading = false, error = e.message ?: "加载失败", fromSearch = true) }
+                    },
                 )
+            } else {
+                _userProfileState.update { it.copy(isLoading = false, error = "当前站点未配置演员详情或搜索端点") }
             }
         }
     }
 
-    private var detailJob: Job? = null
-    private var detailHistoryJob: Job? = null
+    // ==================== Player & Mini-Player ====================
 
-
-    private fun absoluteRuleUrl(raw: String, fallbackBase: String): String {
-        val value = raw.trim()
-        if (value.isEmpty()) return value
-        if (value.startsWith("http://", true) || value.startsWith("https://", true) || value.startsWith("magnet:", true)) {
-            return value
-        }
-        return WebParserEngine.resolveUrl(value, fallbackBase)
+    private fun playerSourceFor(req: PlayerLaunchRequest): SiteSource? {
+        val id = req.playerSourceId.ifBlank { req.videoItem.sourceRuleId.ifBlank { req.videoItem.groupLabel } }
+        return _sources.value.firstOrNull { it.id == id && it.enabled && it.hasEndpoint(SiteEndpointType.PLAYER) }
     }
 
-    private fun ruleRequestUa(rule: SavedWebParserRule): String =
-        rule.userAgent.trim().ifBlank { _settings.value.customUserAgent }
-
-    fun openVideoDetail(item: VideoItem, explicitDetailRuleId: String? = null) {
-        detailJob?.cancel()
-        detailHistoryJob?.cancel()
-        syncRuleMode(AppRuleMode.fromPrefix(item.groupLabel))
-        val group = _siteGroups.value.firstOrNull { it.label == item.groupLabel }
-        val detailRule = explicitDetailRuleId?.let { id -> _rules.value.firstOrNull { it.id == id } }
-            ?: group?.detailRule
-            ?: _rules.value.firstOrNull { it.enabled && it.role.name.contains("DETAIL") }
-        _detailState.value = DetailUiState(
-            baseItem = item,
-            detail = VideoDetail(item = item, playUrl = item.url),
-            isLoading = detailRule != null && item.url.isNotBlank(),
-            selectedDetailRuleId = detailRule?.id.orEmpty(),
-        )
-
-        // 延迟到页面滑入动画（260ms）结束后再写历史，避免首帧触发整页重组
-        detailHistoryJob = viewModelScope.launch {
-            delay(280L)
-            recordHistoryEntry(item, playUrl = item.url)
-        }
-
-        if (detailRule != null && item.url.isNotBlank()) {
-            fetchVideoDetail(item, detailRule)
-        }
-    }
-
-    private fun fetchVideoDetail(item: VideoItem, detailRule: SavedWebParserRule) {
-        detailJob?.cancel()
-        detailJob = viewModelScope.launch {
-            val detailUrl = absoluteRuleUrl(item.url, detailRule.url)
-            val res = WebParserHttpClient.runRule(
-                rule = detailRule,
-                overrideUrl = detailUrl,
-                userAgent = ruleRequestUa(detailRule),
-            )
-            if (res.error != null) {
-                _detailState.update {
-                    it.copy(
-                        isLoading = false,
-                        error = "详情解析失败：${res.error}",
-                    )
-                }
-                return@launch
-            }
-            val first = res.records.firstOrNull()
-            if (first == null) {
-                _detailState.update {
-                    it.copy(
-                        isLoading = false,
-                        error = "详情规则未提取到字段，可直接点击播放进入网页模式",
-                    )
-                }
-                return@launch
-            }
-            val mapped = withContext(Dispatchers.Default) {
-                RuleMapper.mapRecordToVideoDetail(item, first, detailRule, res.finalUrl)
-            }
-            _detailState.update {
-                it.copy(
-                    detail = mapped,
-                    isLoading = false,
-                    error = null,
-                )
-            }
-        }
-    }
-
-    // ==================== Player ====================
-
-    private var playerPageJob: Job? = null
-
-    /**
-     * 用播放页规则请求 [pageUrl] 并解析。成功则用 src 播放、用 episode 更新当前集标题、
-     * 保存 nextSrc / nextUrl / preUrl 与 source；没有规则、请求或解析失败、或没有解析出可用内容时，
-     * 保持当前（原有流程的）播放内容不变。
-     */
-    private fun resolvePlayerPage(pageUrl: String, rule: SavedWebParserRule, episodeNameHint: String = "") {
+    private fun resolvePlayerPage(pageUrl: String, source: SiteSource, episodeNameHint: String = "") {
         playerPageJob?.cancel()
-        _playerRequest.update { it?.copy(isResolvingPlayerPage = true, pageUrl = pageUrl, playerPageRuleId = rule.id, webUserAgent = ruleRequestUa(rule)) }
         playerPageJob = viewModelScope.launch {
-            val res = runCatching {
-                WebParserHttpClient.runRule(
-                    rule = rule,
-                    overrideUrl = absoluteRuleUrl(pageUrl, rule.url),
-                    userAgent = ruleRequestUa(rule),
-                )
-            }.getOrNull()
-            val record = if (res == null || res.error != null) null else res.records.firstOrNull()
-            val info = record?.let { RuleMapper.mapRecordToPlayerPage(it, res?.finalUrl?.ifBlank { pageUrl } ?: pageUrl) }
-            _playerRequest.update { cur ->
-                if (cur == null || cur.pageUrl != pageUrl) return@update cur
-                if (info == null || !info.hasPlaybackData) {
-                    return@update cur.copy(isResolvingPlayerPage = false)
-                }
-                val playbackUrl = info.src.ifBlank { pageUrl }
-                val mergedEpisodes = info.episodes.ifEmpty { cur.episodes }
-                val resolvedEpName = info.episode.ifBlank { episodeNameHint.ifBlank { cur.episodeName } }
-                val resolvedIndex = PlayerPlaybackLogic.resolveCurrentEpisodeIndex(
-                    episodes = mergedEpisodes,
-                    pageUrl = pageUrl,
-                    playUrl = playbackUrl,
-                    infoUrl = info.url,
-                    episodeName = resolvedEpName,
-                    previousIndex = cur.currentEpisodeIndex,
-                )
-                cur.copy(
-                    playUrl = playbackUrl,
-                    episodeName = resolvedEpName,
-                    episodes = mergedEpisodes,
-                    currentEpisodeIndex = resolvedIndex,
-                    playerPage = info,
-                    isResolvingPlayerPage = false,
-                    resumePositionMs = if (playbackUrl == cur.playUrl) cur.resumePositionMs else 0L,
-                )
-            }
+            _playerRequest.update { it?.copy(isResolvingPlayerPage = true) }
+            val res = SiteExecutor.fetchPlayerPage(source, pageUrl, _settings.value.customUserAgent)
+            res.fold(
+                onSuccess = { info ->
+                    _playerRequest.update { cur ->
+                        if (cur == null) null
+                        else {
+                            val mergedEps = if (info.episodes.isNotEmpty()) info.episodes else cur.episodes
+                            val epName = info.episode.ifBlank { episodeNameHint.ifBlank { cur.episodeName } }
+                            val idx = PlayerPlaybackLogic.resolveCurrentEpisodeIndex(
+                                episodes = mergedEps,
+                                pageUrl = pageUrl,
+                                playUrl = info.src.ifBlank { cur.playUrl },
+                                episodeName = epName,
+                                previousIndex = cur.currentEpisodeIndex,
+                            )
+                            cur.copy(
+                                playUrl = info.src.ifBlank { cur.playUrl },
+                                episodeName = epName,
+                                episodes = mergedEps,
+                                currentEpisodeIndex = idx,
+                                playerPage = info,
+                                pageUrl = pageUrl,
+                                isResolvingPlayerPage = false,
+                            )
+                        }
+                    }
+                },
+                onFailure = {
+                    _playerRequest.update { it?.copy(isResolvingPlayerPage = false) }
+                },
+            )
         }
     }
 
-    private fun playerPageRuleFor(req: PlayerLaunchRequest): SavedWebParserRule? {
-        if (req.playerPageRuleId.isNotBlank()) {
-            _rules.value.firstOrNull { it.id == req.playerPageRuleId && it.enabled }?.let { return it }
-        }
-        return RuleMapper.findPlayerPageRule(_rules.value, req.videoItem.groupLabel)
-    }
-
-    /** 切换到某个播放页 / 剧集地址：先按原有流程打开该地址，再尝试用播放页规则解析。 */
     fun switchPlayerToPage(pageUrl: String, episodeName: String = "", index: Int = -1) {
         val req = _playerRequest.value ?: return
         if (pageUrl.isBlank()) return
         playerPageJob?.cancel()
-        val targetIndex = if (index >= 0) {
-            index
-        } else {
-            PlayerPlaybackLogic.resolveCurrentEpisodeIndex(
-                episodes = req.episodes,
-                pageUrl = pageUrl,
-                episodeName = episodeName,
-                previousIndex = -1,
-            )
-        }
+        val targetIndex = if (index >= 0) index else PlayerPlaybackLogic.resolveCurrentEpisodeIndex(
+            episodes = req.episodes,
+            pageUrl = pageUrl,
+            episodeName = episodeName,
+            previousIndex = -1,
+        )
         val targetName = episodeName.ifBlank {
             req.episodes.getOrNull(targetIndex)?.name.orEmpty().ifBlank { req.episodeName }
         }
@@ -1117,8 +1060,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isResolvingPlayerPage = false,
         )
         if (RuleMapper.isDirectMediaUrl(pageUrl)) return
-        val rule = playerPageRuleFor(req) ?: return
-        resolvePlayerPage(pageUrl, rule, episodeName)
+        val source = playerSourceFor(req) ?: return
+        resolvePlayerPage(pageUrl, source, episodeName)
     }
 
     fun canPlayNextEpisode(): Boolean {
@@ -1146,7 +1089,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ) != null
     }
 
-    /** 下一集：按真实定位到的当前集索引跳到下一集，并与播放页 nextUrl / nextSrc 对齐。 */
     fun playNextEpisode() {
         val req = _playerRequest.value ?: return
         val target = PlayerPlaybackLogic.resolveNextEpisodeTarget(
@@ -1167,10 +1109,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isResolvingPlayerPage = false,
             )
             if (target.metadataPageUrl.isNotBlank()) {
-                val rule = playerPageRuleFor(req)
-                if (rule != null) {
+                val source = playerSourceFor(req)
+                if (source != null) {
                     _playerRequest.update { it?.copy(pageUrl = target.metadataPageUrl) }
-                    resolvePlayerPage(target.metadataPageUrl, rule)
+                    resolvePlayerPage(target.metadataPageUrl, source)
                     _playerRequest.update { it?.copy(playUrl = target.directSrc) }
                 }
             }
@@ -1179,7 +1121,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         switchPlayerToPage(target.url, target.episodeName, target.episodeIndex)
     }
 
-    /** 上一集：按真实定位到的当前集索引跳到上一集，并与播放页 preUrl 对齐。 */
     fun playPreviousEpisode() {
         val req = _playerRequest.value ?: return
         val target = PlayerPlaybackLogic.resolvePreviousEpisodeTarget(
@@ -1215,9 +1156,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             episodeName = episodeName,
             previousIndex = currentIndex,
         )
-        val playerRule = if (playUrl.isNotBlank() && !RuleMapper.isDirectMediaUrl(playUrl)) {
-            RuleMapper.findPlayerPageRule(_rules.value, item.groupLabel)
+        val sourceId = item.sourceRuleId.ifBlank { item.groupLabel }
+        val playerSource = if (playUrl.isNotBlank() && !RuleMapper.isDirectMediaUrl(playUrl)) {
+            _sources.value.firstOrNull { it.id == sourceId && it.enabled && it.hasEndpoint(SiteEndpointType.PLAYER) }
         } else null
+        val playerUa = playerSource?.endpoint(SiteEndpointType.PLAYER)?.request?.userAgent.orEmpty()
+            .ifBlank { _settings.value.customUserAgent }
+
         _playerRequest.value = PlayerLaunchRequest(
             videoItem = item,
             playUrl = playUrl,
@@ -1226,15 +1171,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             currentEpisodeIndex = resolvedInitialIndex,
             resumePositionMs = resumePos,
             pageUrl = initialPageUrl,
-            playerPageRuleId = playerRule?.id.orEmpty(),
-            webUserAgent = playerRule?.let { ruleRequestUa(it) }.orEmpty(),
+            playerSourceId = playerSource?.id.orEmpty(),
+            webUserAgent = playerUa,
         )
         recordHistoryEntry(item, playUrl = playUrl, episodeName = episodeName)
         playerPageJob?.cancel()
-        // 点击某一集进入播放：同站点组有启用的播放页规则时，用它解析当前集页面。
-        // 已经是直链（历史记录续播等）时保持原有流程。
-        if (playerRule != null) {
-            resolvePlayerPage(playUrl, playerRule, episodeName)
+        if (playerSource != null) {
+            resolvePlayerPage(playUrl, playerSource, episodeName)
         }
     }
 
@@ -1243,10 +1186,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         recordHistoryEntry(item, playUrl = playUrl, episodeName = episodeName, positionMs = positionMs, durationMs = durationMs)
     }
 
-    /**
-     * 获取或准备原生 ExoPlayer（仅在原生播放或小窗播放期间存活）。
-     * 若当前已持有同 URL 的播放器实例（例如从小窗恢复到播放页），直接复用实现无缝续播。
-     */
     @OptIn(UnstableApi::class)
     fun acquireNativePlayer(
         url: String,
@@ -1268,9 +1207,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .build()
             .apply {
                 setMediaItem(MediaItem.fromUri(url))
-                if (resumePositionMs > 0L) {
-                    seekTo(resumePositionMs)
-                }
+                if (resumePositionMs > 0L) seekTo(resumePositionMs)
                 playbackParameters = PlaybackParameters(speed)
                 prepare()
                 playWhenReady = true
@@ -1291,13 +1228,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val dur = runCatching { player.duration }.getOrDefault(0L)
             val pos = runCatching { player.currentPosition }.getOrDefault(0L)
             if (req != null && dur > 0L) {
-                updatePlayerProgress(
-                    item = req.videoItem,
-                    playUrl = req.playUrl,
-                    episodeName = req.episodeName,
-                    positionMs = pos,
-                    durationMs = dur,
-                )
+                updatePlayerProgress(req.videoItem, req.playUrl, req.episodeName, pos, dur)
             }
             runCatching {
                 player.playWhenReady = false
@@ -1308,34 +1239,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * 从悬浮小窗恢复完整播放页时：读取小窗 ExoPlayer 当前播放进度并立即释放它，
-     * 交给播放页内的 GSYVideoPlayer 无缝续播且杜绝双声道。
-     */
     fun consumeMiniPlayerResumePosition(targetUrl: String): Long {
         val player = _activeExoPlayer.value ?: return 0L
-        val pos = if (activeExoUrl == targetUrl) {
-            runCatching { player.currentPosition }.getOrDefault(0L)
-        } else {
-            0L
-        }
+        val pos = if (activeExoUrl == targetUrl) runCatching { player.currentPosition }.getOrDefault(0L) else 0L
         releaseNativePlayer()
         return pos.coerceAtLeast(0L)
     }
 
-    /** 切换到应用内悬浮小窗（仅原生播放启用，保持 ExoPlayer 存活）。 */
     fun enterMiniPlayer(): Boolean {
         if (_activeExoPlayer.value == null || _playerRequest.value == null) return false
         _isMiniPlayerActive.value = true
         return true
     }
 
-    /** 从应用内悬浮小窗恢复到完整播放页。 */
     fun restoreFromMiniPlayer() {
         _isMiniPlayerActive.value = false
     }
 
-    /** 直接退出播放并彻底停止、销毁所有播放资源（ExoPlayer 与解析任务）。 */
     fun stopAndClosePlayer() {
         playerPageJob?.cancel()
         _isMiniPlayerActive.value = false
@@ -1348,11 +1268,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleFavorite(item: VideoItem) {
         val exists = _favorites.value.any { it.id == item.id }
-        val updated = if (exists) {
-            _favorites.value.filter { it.id != item.id }
-        } else {
-            listOf(FavoriteItem.fromVideoItem(item)) + _favorites.value
-        }
+        val updated = if (exists) _favorites.value.filter { it.id != item.id }
+        else listOf(FavoriteItem.fromVideoItem(item)) + _favorites.value
         _favorites.value = updated
         showToast(if (exists) "已取消收藏" else "已加入追剧收藏")
         viewModelScope.launch(Dispatchers.IO) { repo.saveFavorites(updated) }
@@ -1402,59 +1319,174 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) { repo.saveHistory(emptyList()) }
     }
 
-    // ==================== Rule Management & Testing ====================
+    // ==================== Site Source v2 Management & PC Upload ====================
 
-    private fun parseRulesOrThrow(rawJson: String, sourceName: String): List<SavedWebParserRule> {
-        val text = rawJson.trim().removePrefix("\uFEFF")
-        require(text.isNotEmpty()) { "内容为空" }
-        require(text.startsWith("[") || text.startsWith("{")) { "不是规则 JSON（内容不是 JSON 数组或对象）" }
-        val parsed = try {
-            SavedWebParserRule.parseImportJson(text, sourceName)
-        } catch (e: Exception) {
-            throw IllegalArgumentException("JSON 格式错误，无法解析")
+    fun importSourcesFromJson(rawJson: String, replace: Boolean = false): Result<Int> = runCatching {
+        val imported = SiteSourceBundle.parseImportJson(rawJson)
+        val next = if (replace) {
+            imported
+        } else {
+            val map = linkedMapOf<String, SiteSource>()
+            _sources.value.forEach { map[it.id] = it }
+            imported.forEach { map[it.id] = it }
+            map.values.toList()
         }
-        val valid = parsed.filter { it.tree.fields.isNotEmpty() || it.tree.childrens.isNotEmpty() || it.tree.containers.isNotEmpty() }
-        require(valid.isNotEmpty()) { "没有找到有效的规则，请确认是 WorkBench 导出的规则 JSON" }
-        return valid
+        applySourcesList(next, persist = true)
+        ensureValidHomeSource(next)
+        showToast(if (replace) "已覆盖导入 ${imported.size} 个站点源" else "已导入 ${imported.size} 个站点源")
+        loadHome(page = 1, append = false)
+        imported.size
+    }.onFailure { err ->
+        showToast("导入失败：${err.message ?: "JSON 格式错误"}")
     }
 
-    /** 解析待覆盖的 WorkBench 规则文件；失败时返回原因，不改变现有规则 */
-    fun parseWorkbenchRulesForReplace(rawJson: String): Result<List<SavedWebParserRule>> =
-        runCatching { parseRulesOrThrow(rawJson, "WorkBench规则") }
+    fun addMacCmsSource(name: String, baseUrl: String, mode: AppRuleMode = AppRuleMode.VIDEO): Result<SiteSource> = runCatching {
+        require(baseUrl.trim().startsWith("http")) { "请填写完整的 http(s):// 接口地址" }
+        val source = SiteSource.macCmsPreset(name = name, baseUrl = baseUrl, mode = mode)
+        upsertSource(source)
+        showToast("已添加 MacCMS 站点「${source.name}」")
+        source
+    }.onFailure { showToast(it.message ?: "添加失败") }
 
-    /** 用导入的规则覆盖当前规则库，并迁移按规则 id 保存的首页设置 */
-    data class PcUploadInfo(val urls: List<String>, val emulatorHint: String?)
+    fun addJsonSource(
+        name: String,
+        baseUrl: String,
+        listPath: String,
+        categoriesPath: String,
+        detailUrlTemplate: String,
+        mode: AppRuleMode = AppRuleMode.VIDEO,
+    ): Result<SiteSource> = runCatching {
+        require(baseUrl.trim().startsWith("http")) { "请填写完整的 http(s):// 接口地址" }
+        val cfg = JsonParseConfig(
+            list = listPath.trim().ifBlank { "list" },
+            categories = categoriesPath.trim().ifBlank { "class" },
+            detailUrlTemplate = detailUrlTemplate.trim(),
+        )
+        val source = SiteSource.jsonPreset(name = name, baseUrl = baseUrl, jsonConfig = cfg, mode = mode)
+        upsertSource(source)
+        showToast("已添加 JSON 站点「${source.name}」")
+        source
+    }.onFailure { showToast(it.message ?: "添加失败") }
 
-    private var uploadServer: RuleUploadServer? = null
-    private val _pcUploadInfo = MutableStateFlow<PcUploadInfo?>(null)
-    val pcUploadInfo: StateFlow<PcUploadInfo?> = _pcUploadInfo.asStateFlow()
-    private val _pcUploadedRules = MutableStateFlow<List<SavedWebParserRule>?>(null)
-    /** 电脑上传并校验通过、等待用户在手机上确认覆盖的规则 */
-    val pcUploadedRules: StateFlow<List<SavedWebParserRule>?> = _pcUploadedRules.asStateFlow()
-    private val _pcUploadStatus = MutableStateFlow("等待电脑上传…")
-    val pcUploadStatus: StateFlow<String> = _pcUploadStatus.asStateFlow()
+    private fun upsertSource(source: SiteSource) {
+        val next = _sources.value.filter { it.id != source.id } + source
+        applySourcesList(next, persist = true)
+        if (_settings.value.homeSourceId.isBlank()) {
+            setHomeSource(source.id)
+        }
+    }
 
-    /** Android 17 起，targetSdk 37 的应用需要「本地网络」运行时权限才能访问局域网 */
+    private fun ensureValidHomeSource(list: List<SiteSource>) {
+        val currentId = _settings.value.homeSourceId
+        if (currentId.isNotBlank() && list.any { it.id == currentId && it.enabled }) return
+        val first = list.firstOrNull { it.enabled && (it.hasEndpoint(SiteEndpointType.HOME) || it.hasEndpoint(SiteEndpointType.CATEGORY)) }
+        val updated = _settings.value.copy(
+            homeSourceId = first?.id.orEmpty(),
+            ruleMode = first?.mode ?: AppRuleMode.VIDEO,
+        )
+        _settings.value = updated
+        viewModelScope.launch(Dispatchers.IO) { repo.saveSettings(updated) }
+    }
+
+    /** 快捷修改站点基础信息（换域名时规则不变）；baseUrl 去掉首尾空白与结尾多余的 / */
+    fun updateSiteSourceBasic(sourceId: String, name: String, baseUrl: String, mode: AppRuleMode): Result<Unit> = runCatching {
+        val url = baseUrl.trim().let { raw ->
+            // 仅域名时去掉尾部斜杠；带路径的接口地址（如 /api.php/provide/vod/）保留原样
+            if (raw.substringAfter("://", "").trimEnd('/').contains('/')) raw else raw.trimEnd('/')
+        }
+        require(url.startsWith("http://") || url.startsWith("https://")) { "请填写以 http:// 或 https:// 开头的完整地址" }
+        require(_sources.value.any { it.id == sourceId }) { "站点源不存在" }
+        val next = _sources.value.map {
+            if (it.id == sourceId) it.copy(name = name.trim().ifBlank { it.name }, baseUrl = url, mode = mode) else it
+        }
+        applySourcesList(next, persist = true)
+        if (_settings.value.homeSourceId == sourceId) {
+            syncRuleMode(mode)
+            loadHome(page = 1, append = false)
+        }
+        showToast("已保存站点信息")
+    }.onFailure { showToast(it.message ?: "保存失败") }
+
+    /** 复制站点源：新 id、名称加「 副本」，其余规则完整复用，插在原站点之后 */
+    fun duplicateSiteSource(sourceId: String) {
+        val list = _sources.value
+        val index = list.indexOfFirst { it.id == sourceId }
+        if (index < 0) return
+        val source = list[index]
+        var id = source.id + "_copy"
+        var n = 2
+        while (list.any { it.id == id }) id = source.id + "_copy" + n++
+        val copy = source.copy(id = id, name = source.name + " 副本")
+        applySourcesList(list.subList(0, index + 1) + copy + list.subList(index + 1, list.size), persist = true)
+        showToast("已复制为「${copy.name}」，可用「改域名」换成新地址")
+    }
+
+    fun moveSiteSourceToTop(sourceId: String) {
+        val list = _sources.value
+        val source = list.firstOrNull { it.id == sourceId } ?: return
+        if (list.first().id == sourceId) return
+        applySourcesList(listOf(source) + list.filter { it.id != sourceId }, persist = true)
+    }
+
+    fun moveSiteSourceUp(sourceId: String) {
+        val list = _sources.value.toMutableList()
+        val index = list.indexOfFirst { it.id == sourceId }
+        if (index <= 0) return
+        list[index] = list[index - 1].also { list[index - 1] = list[index] }
+        applySourcesList(list, persist = true)
+    }
+
+    fun toggleSourceEnabled(sourceId: String, enabled: Boolean) {
+        val next = _sources.value.map { if (it.id == sourceId) it.copy(enabled = enabled) else it }
+        applySourcesList(next, persist = true)
+    }
+
+    fun deleteSource(sourceId: String) {
+        val next = _sources.value.filter { it.id != sourceId }
+        applySourcesList(next, persist = true)
+        ensureValidHomeSource(next)
+        showToast("已删除站点源")
+    }
+
+    fun clearAllSources() {
+        applySourcesList(emptyList(), persist = true)
+        ensureValidHomeSource(emptyList())
+        _homeState.value = HomeUiState()
+        showToast("已清空所有站点源")
+    }
+
+    fun saveSourceJson(sourceId: String, rawJson: String): Result<Unit> = runCatching {
+        val parsed = SiteSourceBundle.parseImportJson(rawJson)
+        val incoming = parsed.first()
+        val next = _sources.value.map { if (it.id == sourceId) incoming.copy(id = sourceId) else it }
+        applySourcesList(next, persist = true)
+        showToast("已保存站点源 JSON")
+    }.onFailure { showToast("JSON 无效：${it.message ?: "格式错误"}") }
+
+    fun exportAllSourcesJson(): String = repo.exportSourcesJson(_sources.value)
+
+    fun exportSingleSourceJson(source: SiteSource): String =
+        SiteSourceBundle(version = 2, sources = listOf(source)).toJson().toString(2)
+
+    // ==================== PC LAN Upload ====================
+
     fun hasLocalNetworkPermission(): Boolean {
-        if (android.os.Build.VERSION.SDK_INT < 37) return true
-        return androidx.core.content.ContextCompat.checkSelfPermission(
-            getApplication<Application>(),
-            android.Manifest.permission.ACCESS_LOCAL_NETWORK,
+        // Android 17（API 37）起，访问局域网需要 ACCESS_LOCAL_NETWORK 运行时权限
+        if (Build.VERSION.SDK_INT < 37) return true
+        return ContextCompat.checkSelfPermission(
+            getApplication(),
+            LOCAL_NETWORK_PERMISSION,
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
-    /** 系统权限弹框的结果：允许后启动手机上的上传服务，拒绝则提示去系统设置开启 */
     fun onPcUploadLocalNetworkPermissionResult(granted: Boolean) {
-        if (granted || hasLocalNetworkPermission()) {
-            startPcUpload()
-        } else {
-            stopPcUploadServerOnly()
+        if (granted) startPcUpload()
+        else {
             _pcUploadInfo.value = null
             _pcUploadStatus.value = LOCAL_NETWORK_DENIED_STATUS
         }
     }
 
-    /** 从系统设置返回时调用：如果用户已开启本地网络权限，启动手机上的上传服务 */
     fun retryPcUploadIfLocalNetworkGranted() {
         if (_pcUploadStatus.value == LOCAL_NETWORK_DENIED_STATUS && hasLocalNetworkPermission()) {
             startPcUpload()
@@ -1464,101 +1496,95 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startPcUpload(): Boolean {
         stopPcUploadServerOnly()
         if (!hasLocalNetworkPermission()) {
-            // 没有本地网络权限时，系统会拦截局域网连接，先不启动上传服务，提示用户授权
             _pcUploadInfo.value = null
             _pcUploadStatus.value = LOCAL_NETWORK_DENIED_STATUS
             return true
         }
         val server = RuleUploadServer { fileName, text -> handlePcUpload(fileName, text) }
         return try {
-            // 先把本进程绑定到 Wi-Fi，再启动服务，让监听 socket 及其接入的连接带上 Wi-Fi 的网络标记
             bindUploadProcessToLan()
             val port = server.start()
             uploadServer = server
-            val urls = RuleUploadServer.lanAddresses().map { "http://" + it + ":" + port }
-            val emulator = android.os.Build.FINGERPRINT.startsWith("generic") ||
-                android.os.Build.FINGERPRINT.contains("emulator", true) ||
-                android.os.Build.MODEL.contains("sdk", true) ||
-                android.os.Build.PRODUCT.contains("sdk", true)
-            val hint = "如果在模拟器中运行，可在电脑执行 adb reverse tcp:" + port + " tcp:" + port +
-                "，然后访问 http://127.0.0.1:" + port
+            val urls = RuleUploadServer.lanAddresses().map { "http://$it:$port" }
+            val emulator = Build.FINGERPRINT.startsWith("generic") ||
+                Build.FINGERPRINT.contains("emulator", true) ||
+                Build.MODEL.contains("sdk", true) ||
+                Build.PRODUCT.contains("sdk", true)
+            val hint = "如果在模拟器中运行，可在电脑执行 adb reverse tcp:$port tcp:$port，然后访问 http://127.0.0.1:$port"
             _pcUploadInfo.value = PcUploadInfo(urls, if (emulator || urls.isEmpty()) hint else null)
-            _pcUploadStatus.value = "等待电脑上传…"
+            _pcUploadStatus.value = "等待电脑上传 Site Source v2 JSON…"
             true
         } catch (e: Exception) {
             server.stop()
             restoreUploadProcessNetwork()
-            showToast("无法启动上传服务：" + (e.message ?: ""))
+            showToast("无法启动上传服务：${e.message ?: ""}")
             false
         }
     }
 
-    private var uploadPreviousBoundNetwork: android.net.Network? = null
-    private var uploadProcessBound = false
+    private fun connectivityManager(): ConnectivityManager? =
+        getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
-    private fun connectivityManager(): android.net.ConnectivityManager? =
-        getApplication<Application>().getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
-            as? android.net.ConnectivityManager
-
-    /**
-     * 上传服务运行期间，把本进程绑定到 Wi-Fi（或以太网）。
-     * 小米等设备上，未绑定网络的监听 socket 接入局域网连接后，回复可能因缺少网络标记被路由规则丢弃，
-     * 电脑表现为连接成功但一直无响应。进程绑定后，之后创建的 socket 会带上该网络的标记。
-     */
     private fun bindUploadProcessToLan() {
         val cm = connectivityManager() ?: return
         val networks = cm.allNetworks.filter { n ->
             val caps = cm.getNetworkCapabilities(n) ?: return@filter false
-            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
-                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
         }.sortedByDescending { n ->
-            cm.getNetworkCapabilities(n)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+            cm.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         }
         if (networks.isEmpty()) return
         val previous = runCatching { cm.boundNetworkForProcess }.getOrNull()
         for (network in networks) {
-            val ok = runCatching { cm.bindProcessToNetwork(network) }.getOrDefault(false)
-            if (ok) {
+            if (runCatching { cm.bindProcessToNetwork(network) }.getOrDefault(false)) {
                 uploadPreviousBoundNetwork = previous
                 uploadProcessBound = true
-                android.util.Log.i("RuleUploadServer", "upload process bound to " + network)
                 return
             }
         }
-        android.util.Log.w("RuleUploadServer", "bindProcessToNetwork failed")
+        Log.w("RuleUploadServer", "bindProcessToNetwork failed")
     }
 
     private fun restoreUploadProcessNetwork() {
         if (!uploadProcessBound) return
         uploadProcessBound = false
-        val cm = connectivityManager() ?: return
-        runCatching { cm.bindProcessToNetwork(uploadPreviousBoundNetwork) }
+        val previous = uploadPreviousBoundNetwork
         uploadPreviousBoundNetwork = null
+        runCatching { connectivityManager()?.bindProcessToNetwork(previous) }
     }
 
     private fun handlePcUpload(fileName: String, text: String): RuleUploadServer.UploadOutcome {
-        val parsed = parseWorkbenchRulesForReplace(text)
-        return parsed.fold(
+        return runCatching { SiteSourceBundle.parseImportJson(text) }.fold(
             onSuccess = { list ->
-                _pcUploadedRules.value = list
-                _pcUploadStatus.value = "已收到「" + fileName.ifBlank { "规则文件" } + "」，共 " + list.size + " 条规则"
-                RuleUploadServer.UploadOutcome(true, "已收到 " + list.size + " 条规则。")
+                _pcUploadedSources.value = list
+                _pcUploadStatus.value = "已收到「${fileName.ifBlank { "站点源文件" }}」，共 ${list.size} 个站点源"
+                RuleUploadServer.UploadOutcome(true, "已收到 ${list.size} 个站点源。")
             },
             onFailure = { err ->
                 val reason = err.message ?: "无法解析"
-                _pcUploadStatus.value = "上传失败：" + reason + "，现有规则未改变"
+                _pcUploadStatus.value = "上传失败：$reason"
                 RuleUploadServer.UploadOutcome(false, reason)
             },
         )
     }
 
-    companion object {
-        const val LOCAL_NETWORK_DENIED_STATUS =
-            "上传失败：CAVideo 没有「本地网络」权限，电脑无法访问手机上的上传页。请到系统设置 → 应用 → CAVideo → 权限，允许「本地网络」（附近的设备），返回后会自动重试"
+    fun applyPcUploadedSources(imported: List<SiteSource>, replace: Boolean = true) {
+        val next = if (replace) imported else {
+            val map = linkedMapOf<String, SiteSource>()
+            _sources.value.forEach { map[it.id] = it }
+            imported.forEach { map[it.id] = it }
+            map.values.toList()
+        }
+        applySourcesList(next, persist = true)
+        ensureValidHomeSource(next)
+        _pcUploadedSources.value = null
+        showToast("已导入 ${imported.size} 个站点源")
+        loadHome(page = 1, append = false)
     }
 
-    fun consumePcUploadedRules() {
-        _pcUploadedRules.value = null
+    fun consumePcUploadedSources() {
+        _pcUploadedSources.value = null
     }
 
     private fun stopPcUploadServerOnly() {
@@ -1570,197 +1596,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun stopPcUpload() {
         stopPcUploadServerOnly()
         _pcUploadInfo.value = null
-        _pcUploadedRules.value = null
+        _pcUploadedSources.value = null
     }
 
-    override fun onCleared() {
-        detailJob?.cancel()
-        detailHistoryJob?.cancel()
-        stopAndClosePlayer()
-        stopPcUploadServerOnly()
-        super.onCleared()
-    }
+    // ==================== Endpoint Debugger (RuleTestScreen) ====================
 
-    fun replaceRulesWithWorkbench(imported: List<SavedWebParserRule>) {
-        if (imported.isEmpty()) {
-            showToast("文件中没有有效规则，未做修改")
-            return
-        }
-        val oldCount = _rules.value.size
-        val result = RuleImportMerger.replace(_rules.value, imported)
-        val settings = _settings.value
-        val mapping = result.idMapping
-        val source = settings.homeDataSource
-        val newSource = if (source.ruleId.isNotBlank() && mapping[source.ruleId] != null && mapping[source.ruleId] != source.ruleId) {
-            source.copy(ruleId = mapping.getValue(source.ruleId))
-        } else source
-        val updated = settings.copy(
-            homeDataSource = newSource,
-            homeRuleColumns = RuleImportMerger.remapKeys(settings.homeRuleColumns, mapping),
-            homeRuleConversions = RuleImportMerger.remapKeys(settings.homeRuleConversions, mapping),
-        )
-        if (updated != settings) {
-            _settings.value = updated
-            viewModelScope.launch(Dispatchers.IO) { repo.saveSettings(updated) }
-        }
-        applyRulesList(result.rules, persist = true)
-        val kept = if (newSource.mode == HomeDataSourceMode.RULE) {
-            if (result.rules.any { it.id == newSource.ruleId }) "，首页数据源规则已保留" else "，首页数据源规则在新文件中不存在"
-        } else ""
-        showToast("已用 WorkBench 文件覆盖规则：原 " + oldCount + " 条，现 " + result.rules.size + " 条" + kept)
-        reloadHomeIfRuleSourceChanged()
-    }
-
-    /** 文件导入 / 剪贴板导入：新增合并，不覆盖已有规则 */
-    fun importRulesFromJson(rawJson: String, sourceName: String = "自定义规则"): Result<Int> {
-        return runCatching {
-            val imported = parseRulesOrThrow(rawJson, sourceName)
-            val merged = RuleImportMerger.merge(_rules.value, imported)
-            applyRulesList(merged.rules, persist = true)
-            showToast(
-                sourceName + "完成：新增 " + merged.added + " 条，更新 " + merged.updated +
-                    " 条，未变化 " + merged.unchanged + " 条",
-            )
-            reloadHomeIfRuleSourceChanged()
-            imported.size
-        }.onFailure { err ->
-            showToast(sourceName + "失败：" + (err.message ?: "JSON 格式错误") + "，现有规则未改变")
-        }
-    }
-
-    fun toggleRuleEnabled(ruleId: String, enabled: Boolean) {
-        val updated = _rules.value.map { if (it.id == ruleId) it.copy(enabled = enabled) else it }
-        applyRulesList(updated, persist = true)
-    }
-
-    fun deleteRule(ruleId: String) {
-        val updated = _rules.value.filter { it.id != ruleId }
-        applyRulesList(updated, persist = true)
-        showToast("已删除规则")
-    }
-
-    fun setAllRulesEnabled(enabled: Boolean) {
-        if (_rules.value.isEmpty()) return
-        applyRulesList(_rules.value.map { it.copy(enabled = enabled, updatedAt = System.currentTimeMillis()) }, persist = true)
-        showToast(if (enabled) "已启用全部规则" else "已停用全部规则")
-    }
-
-    fun setGroupEnabled(groupLabel: String, enabled: Boolean) {
-        val updated = _rules.value.map {
-            if (it.groupLabel == groupLabel) it.copy(enabled = enabled, updatedAt = System.currentTimeMillis()) else it
-        }
-        applyRulesList(updated, persist = true)
-        showToast(if (enabled) "已启用「$groupLabel」分组" else "已停用「$groupLabel」分组")
-    }
-
-    fun clearAllRules() {
-        applyRulesList(emptyList(), persist = true)
-        showToast("已清空所有规则")
-    }
-
-    fun cloneRule(ruleId: String) {
-        val source = _rules.value.firstOrNull { it.id == ruleId } ?: return
-        val now = System.currentTimeMillis()
-        val cloned = source.copy(
-            id = UUID.randomUUID().toString(),
-            name = (source.name + " 副本").take(80),
-            createdAt = now,
-            updatedAt = now,
-        )
-        applyRulesList(listOf(cloned) + _rules.value, persist = true)
-        showToast("已克隆「${source.name}」")
-    }
-
-    fun updateRuleDetails(
-        ruleId: String,
-        name: String,
-        url: String,
-        method: String,
-        enabled: Boolean,
-        executeJs: Boolean,
-        userAgent: String,
-    ) {
-        val updated = _rules.value.map {
-            if (it.id == ruleId) {
-                it.copy(
-                    name = name.trim().ifBlank { it.name },
-                    url = url.trim(),
-                    method = method.uppercase().ifBlank { it.method },
-                    enabled = enabled,
-                    executeJs = executeJs,
-                    userAgent = userAgent.trim(),
-                    updatedAt = System.currentTimeMillis(),
-                )
-            } else it
-        }
-        applyRulesList(updated, persist = true)
-        showToast("已保存规则修改")
-    }
-
-    fun saveRuleJson(ruleId: String, rawJson: String): Result<Unit> {
-        return runCatching {
-            val parsed = SavedWebParserRule.parseImportJson(rawJson, "规则编辑")
-            require(parsed.isNotEmpty()) { "JSON 中没有可保存的规则" }
-            val incoming = parsed.first()
-            val updated = _rules.value.map {
-                if (it.id == ruleId) {
-                    incoming.copy(
-                        id = ruleId,
-                        name = incoming.name.ifBlank { it.name },
-                        createdAt = it.createdAt,
-                        updatedAt = System.currentTimeMillis(),
-                    )
-                } else it
-            }
-            applyRulesList(updated, persist = true)
-            showToast("已按 JSON 保存规则")
-        }.onFailure { err ->
-            showToast("JSON 无效：${err.message ?: "格式错误"}")
-        }
-    }
-
-    fun previewImportCount(rawJson: String): Result<Int> {
-        return runCatching {
-            val imported = SavedWebParserRule.parseImportJson(rawJson, "导入预览")
-            require(imported.isNotEmpty()) { "没有识别到规则" }
-            imported.size
-        }
-    }
-
-    fun exportAllRulesJson(): String = repo.exportRulesJson(_rules.value)
-
-    fun exportSingleRuleJson(rule: SavedWebParserRule): String = rule.toJson().toString(2)
-
-    fun openRuleTest(ruleId: String) {
-        val rule = _rules.value.firstOrNull { it.id == ruleId } ?: return
-        syncRuleMode(rule.ruleMode)
+    fun openRuleTest(sourceId: String = "") {
+        val source = _sources.value.firstOrNull { it.id == sourceId } ?: _sources.value.firstOrNull()
+        val firstEp = source?.endpoints?.keys?.firstOrNull() ?: SiteEndpointType.HOME
         _ruleTestState.value = RuleTestUiState(
-            ruleId = rule.id,
-            customUrl = rule.url,
+            sourceId = source?.id.orEmpty(),
+            endpointType = firstEp,
+            keyword = "",
+            page = "1",
+            customUrl = "",
             isRunning = false,
             result = null,
         )
     }
 
-    fun updateRuleTestUrl(url: String) {
-        _ruleTestState.update { it.copy(customUrl = url) }
+    fun updateRuleTestState(transform: (RuleTestUiState) -> RuleTestUiState) {
+        _ruleTestState.update(transform)
     }
 
     fun runRuleTest() {
         val state = _ruleTestState.value
-        val rule = _rules.value.firstOrNull { it.id == state.ruleId } ?: return
+        val source = _sources.value.firstOrNull { it.id == state.sourceId } ?: return
+        val page = state.page.trim().toIntOrNull()?.coerceAtLeast(1) ?: 1
         viewModelScope.launch {
-            _ruleTestState.update { it.copy(isRunning = true) }
-            val result = WebParserHttpClient.runRule(
-                rule = rule,
-                overrideUrl = state.customUrl.ifBlank { rule.url },
+            _ruleTestState.update { it.copy(isRunning = true, result = null) }
+            val result = SiteExecutor.testEndpoint(
+                source = source,
+                endpointType = state.endpointType,
+                keyword = state.keyword,
+                page = page,
+                customUrl = state.customUrl,
                 userAgent = _settings.value.customUserAgent,
             )
             _ruleTestState.update { it.copy(isRunning = false, result = result) }
         }
     }
 
-    // ==================== Settings ====================
+    // ==================== Settings & Backgrounds ====================
 
     fun updatePlaceholderImageMode(mode: PlaceholderImageMode) {
         val updated = _settings.value.copy(placeholderImageMode = mode)
@@ -1788,7 +1665,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         _settings.value = updated
         repo.saveSettings(updated)
-        showToast("播放器设置已保存")
+        showToast("设置已保存")
     }
 
     fun updateGlobalBackground(config: PageBackgroundConfig) {
@@ -1824,11 +1701,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetBackground(page: BackgroundPage?) {
-        if (page == null) {
-            updateGlobalBackground(PageBackgroundConfig(followGlobal = false))
-        } else {
-            updatePageBackground(page, PageBackgroundConfig(followGlobal = true))
-        }
+        if (page == null) updateGlobalBackground(PageBackgroundConfig(followGlobal = false))
+        else updatePageBackground(page, PageBackgroundConfig(followGlobal = true))
         showToast("已恢复默认背景")
     }
 
@@ -1841,4 +1715,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteUnusedBackgroundFiles(): Long = repo.deleteUnusedBackgroundFiles(_settings.value)
 
+    override fun onCleared() {
+        detailJob?.cancel()
+        detailHistoryJob?.cancel()
+        stopAndClosePlayer()
+        stopPcUploadServerOnly()
+        super.onCleared()
+    }
+
+    companion object {
+        private val PAGE_PLACEHOLDER = Regex("""[$]?[{](page|pg)[}]""")
+        const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+        const val LOCAL_NETWORK_DENIED_STATUS =
+            "上传失败：CAVideo 没有「本地网络」权限，电脑无法访问手机上的上传页。请点「去设置」允许「本地网络」，返回后会自动重试"
+    }
 }

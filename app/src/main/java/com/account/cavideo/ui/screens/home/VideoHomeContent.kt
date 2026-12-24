@@ -93,25 +93,35 @@ fun VideoHomeContent(
     onLoadMoreCategory: (String) -> Unit,
     onRefreshHome: () -> Unit,
     homeRefreshing: Boolean,
+    onLoadMoreHome: () -> Unit,
+    homeLoadingMore: Boolean,
+    homeCanLoadMore: Boolean,
+    homePage: Int,
     onSelectFilter: (categoryName: String, paramKey: String, optionId: String) -> Unit,
+    onOpenCategoryMore: (categoryName: String, categoryId: String, categoryUrl: String) -> Unit,
 ) {
-    val tabs = buildList {
-        add("全部")
-        videoHome.categories.forEach { add(it.name) }
-    }
+    val tabs = remember(videoHome) { listOf("全部") + videoHome.categories.map { it.name } }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabs.size })
     val tabRowState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(pagerState.currentPage, tabs.size) {
-        val page = pagerState.currentPage
-        if (page in tabs.indices) {
-            tabRowState.animateScrollToItem(page)
+    // 只加载已落定的分类页；滑动或点击跨页经过的中间页不发请求，避免过渡帧里密集更新状态
+    LaunchedEffect(pagerState, videoHome) {
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            videoHome.categories.getOrNull(page - 1)?.let { onEnsureCategoryLoaded(it.name) }
         }
-        if (page > 0) {
-            val category = videoHome.categories.getOrNull(page - 1)
-            if (category != null) onEnsureCategoryLoaded(category.name)
-        }
+    }
+
+    // 顶部 Tab 跟随目标页，点击后立即高亮
+    val selectedTab by remember { derivedStateOf { pagerState.targetPage } }
+    LaunchedEffect(selectedTab, tabs.size) {
+        if (selectedTab in tabs.indices) tabRowState.animateScrollToItem(selectedTab)
+    }
+
+    // 相邻页平滑切换；跨多页直接跳转，避免动画滚过中间每一页并逐页组合列表
+    suspend fun switchTo(index: Int) {
+        if (kotlin.math.abs(index - pagerState.currentPage) > 1) pagerState.scrollToPage(index)
+        else pagerState.animateScrollToPage(index)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -122,7 +132,7 @@ fun VideoHomeContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(tabs, key = { idx, title -> "$idx:$title" }) { index, title ->
-                val selected = pagerState.currentPage == index
+                val selected = selectedTab == index
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
@@ -131,7 +141,7 @@ fun VideoHomeContent(
                             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                         )
                         .clickable {
-                            scope.launch { pagerState.animateScrollToPage(index) }
+                            scope.launch { switchTo(index) }
                         }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                 ) {
@@ -151,6 +161,9 @@ fun VideoHomeContent(
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
+            key = { page ->
+                if (page == 0) "overview" else videoHome.categories.getOrNull(page - 1)?.let { "$page:${it.name}" } ?: "page:$page"
+            },
         ) { page ->
             if (page == 0) {
                 VideoHomeOverviewPage(
@@ -158,11 +171,13 @@ fun VideoHomeContent(
                     columns = columns,
                     videoLayout = videoLayout,
                     onOpenDetail = onOpenDetail,
-                    onOpenCategoryTab = { categoryIndex ->
-                        scope.launch { pagerState.animateScrollToPage(categoryIndex + 1) }
-                    },
+                    onOpenCategoryMore = onOpenCategoryMore,
                     refreshing = homeRefreshing,
                     onRefresh = onRefreshHome,
+                    onLoadMore = onLoadMoreHome,
+                    loadingMore = homeLoadingMore,
+                    canLoadMore = homeCanLoadMore,
+                    currentPage = homePage,
                 )
             } else {
                 val category = videoHome.categories.getOrNull(page - 1)
@@ -193,11 +208,23 @@ private fun VideoHomeOverviewPage(
     columns: Int,
     videoLayout: Boolean,
     onOpenDetail: (VideoItem) -> Unit,
-    onOpenCategoryTab: (Int) -> Unit,
+    onOpenCategoryMore: (categoryName: String, categoryId: String, categoryUrl: String) -> Unit,
     refreshing: Boolean,
     onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    loadingMore: Boolean,
+    canLoadMore: Boolean,
+    currentPage: Int,
 ) {
     val gridState = rememberLazyGridState()
+    LaunchedEffect(gridState, canLoadMore) {
+        if (!canLoadMore) return@LaunchedEffect
+        snapshotFlow {
+            val info = gridState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount > 0 && last >= info.totalItemsCount - 4
+        }.collect { nearEnd -> if (nearEnd) onLoadMore() }
+    }
     BouncyOverscrollBox(modifier = Modifier.fillMaxSize()) {
       PullToRefreshBox(
         isRefreshing = refreshing,
@@ -231,7 +258,7 @@ private fun VideoHomeOverviewPage(
                     SectionHeader(
                         title = category.name,
                         actionLabel = "更多",
-                        onAction = { onOpenCategoryTab(catIndex) },
+                        onAction = { onOpenCategoryMore(category.name, category.id, category.url) },
                     )
                 }
                 if (category.works.isNotEmpty()) {
@@ -242,6 +269,15 @@ private fun VideoHomeOverviewPage(
                         columns = columns,
                         videoLayout = videoLayout,
                         onOpenDetail = onOpenDetail,
+                    )
+                }
+            }
+
+            if (loadingMore || (!canLoadMore && currentPage > 1)) {
+                item(key = "paging-overview", span = { GridItemSpan(columns) }) {
+                    HomePagingFooter(
+                        loadingMore = loadingMore,
+                        endText = if (!loadingMore) "没有更多了" else null,
                     )
                 }
             }
@@ -264,10 +300,9 @@ private fun VideoHomeCategoryPage(
     onLoadMore: () -> Unit,
     onSelectFilter: (paramKey: String, optionId: String) -> Unit,
 ) {
-    val displayItems = when {
-        state != null && (state.hasLoaded || state.items.isNotEmpty()) -> state.items
-        else -> category.works
-    }
+    val displayItems = if (state != null && (state.hasLoaded || state.items.isNotEmpty())) state.items else category.works
+    // 尚未加载且没有首页预览数据时显示加载中，而不是先闪一下「暂无内容」
+    val awaitingLoad = displayItems.isEmpty() && state?.hasLoaded != true && state?.error == null
     val selectedFilters = state?.selectedFilters.orEmpty()
     val gridState = rememberLazyGridState()
     val canLoadMore = state?.canLoadMore == true
@@ -317,7 +352,7 @@ private fun VideoHomeCategoryPage(
             }
 
             when {
-                state?.isLoading == true && displayItems.isEmpty() -> {
+                (state?.isLoading == true || awaitingLoad) && displayItems.isEmpty() -> {
                     item(key = "loading-${category.name}", span = { GridItemSpan(columns) }) {
                         Box(
                             modifier = Modifier
@@ -432,7 +467,7 @@ private fun LazyGridScope.videoHomeSectionItems(
         items
     }
     itemsIndexed(gridItems, key = { idx, item -> "$prefix:$idx:${item.id}" }) { _, item ->
-        PosterVideoCard(item = item, onClick = { onOpenDetail(item) }, videoLayout = videoLayout)
+        PosterVideoCard(item = item, onClick = { onOpenDetail(item) }, videoLayout = videoLayout, portraitPlaceholder = columns > 1)
     }
 }
 

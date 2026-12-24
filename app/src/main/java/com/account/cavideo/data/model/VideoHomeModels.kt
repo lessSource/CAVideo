@@ -1,5 +1,8 @@
 package com.account.cavideo.data.model
 
+import org.json.JSONArray
+import org.json.JSONObject
+
 data class VideoHomeData(
     val baseUrl: String,
     val hot: List<VideoItem> = emptyList(),
@@ -16,8 +19,8 @@ data class VideoHomeData(
 
 data class VideoHomeCategory(
     val name: String,
+    val id: String = "",
     val url: String = "",
-    val ruleName: String = "",
     val works: List<VideoItem> = emptyList(),
     val firstFull: Boolean = false,
 )
@@ -25,7 +28,12 @@ data class VideoHomeCategory(
 data class VideoHomeFilterOption(
     val id: String,
     val name: String,
-)
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+    }
+}
 
 data class VideoHomeFilterGroup(
     val paramKey: String,
@@ -40,6 +48,19 @@ data class VideoHomeFilterConfig(
 ) {
     val hasOptions: Boolean
         get() = groups.any { it.options.isNotEmpty() }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("key", key)
+        if (defaultUrl.isNotBlank()) put("default", defaultUrl)
+        if (urlTemplate.isNotBlank()) put("url", urlTemplate)
+        if (groups.isNotEmpty()) {
+            val filterObj = JSONObject()
+            groups.forEach { group ->
+                filterObj.put(group.paramKey, JSONArray(group.options.map { it.toJson() }))
+            }
+            put("filter", filterObj)
+        }
+    }
 }
 
 data class VideoHomeCategoryState(

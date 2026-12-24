@@ -1,14 +1,10 @@
 package com.account.cavideo.ui.screens.search
 
-import com.account.cavideo.ui.components.BouncyOverscrollBox
-
-import com.account.cavideo.ui.components.pageRootBackground
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,16 +16,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items as lazyItems
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -42,39 +38,46 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.account.cavideo.data.engine.SearchRuleCapabilities
 import com.account.cavideo.data.model.AppRuleMode
+import com.account.cavideo.data.model.ListLayoutType
+import com.account.cavideo.data.model.SiteEndpoint
+import com.account.cavideo.data.model.SiteEndpointType
+import com.account.cavideo.data.model.SiteListFilter
+import com.account.cavideo.data.model.SiteSource
 import com.account.cavideo.data.model.VideoItem
-import androidx.compose.foundation.shape.CircleShape
+import com.account.cavideo.ui.components.BouncyOverscrollBox
 import com.account.cavideo.ui.components.EmptyStateCard
-import com.account.cavideo.ui.components.PosterVideoCard
 import com.account.cavideo.ui.components.ShimmerVideoGrid
+import com.account.cavideo.ui.components.VideoListGrid
+import com.account.cavideo.ui.components.pageRootBackground
 import com.account.cavideo.ui.viewmodel.MainViewModel
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     viewModel: MainViewModel,
@@ -84,30 +87,36 @@ fun SearchScreen(
 ) {
     val searchState by viewModel.searchState.collectAsState()
     val history by viewModel.searchHistory.collectAsState()
-    val rules by viewModel.rules.collectAsState()
-    val groups by viewModel.siteGroups.collectAsState()
-    val settings by viewModel.settings.collectAsState()
-    // 类型按所选规则或分组的站点前缀自动判断；「全部」时为视频类型
+    val sources by viewModel.sources.collectAsState()
     val keyboard = LocalSoftwareKeyboardController.current
-    val enabledRules = rules.filter { it.enabled && !it.isHomeRule }
+    val enabledRules = viewModel.searchableSources()
     var showRulePicker by remember { mutableStateOf(false) }
 
-    val singleRule = if (searchState.searchRuleId.isNotBlank()) {
-        enabledRules.firstOrNull { it.id == searchState.searchRuleId }
+    val fixedMode = searchState.fixedMode
+    val singleSource = if (!searchState.searchAllSources && searchState.searchSourceId.isNotBlank()) {
+        sources.firstOrNull { it.id == searchState.searchSourceId }
     } else null
-    val directMode = singleRule != null && !SearchRuleCapabilities.hasSearchField(singleRule)
-    val ruleMode = when {
-        singleRule != null -> singleRule.ruleMode
-        searchState.searchGroupLabel.isNotBlank() -> AppRuleMode.fromPrefix(searchState.searchGroupLabel)
-        searchState.searchRuleId.isBlank() -> AppRuleMode.VIDEO
-        else -> settings.ruleMode
+    val endpoint: SiteEndpoint? = viewModel.resolveSearchEndpoint(searchState)
+    val searchable = when {
+        searchState.searchAllSources && !fixedMode -> true
+        endpoint != null -> endpoint.effectiveSearchable(searchState.listTarget == "search")
+        else -> true
     }
-    val videoLayout = ruleMode == AppRuleMode.VIDEO
-    val paged = singleRule != null && SearchRuleCapabilities.supportsPaging(singleRule)
+    val showSort = endpoint?.sort?.options?.isNotEmpty() == true
+    val listFilters = remember(searchState, sources) { viewModel.resolvedListFilters(searchState) }
+    val showFilters = listFilters.isNotEmpty()
+    val paging = endpoint?.paging != false
+    val layout = ListLayoutType.fromKey(endpoint?.layout, singleSource?.mode ?: AppRuleMode.VIDEO)
     val scopeName = when {
-        singleRule != null -> singleRule.name
-        searchState.searchGroupLabel.isNotBlank() -> searchState.searchGroupLabel + " 分组"
-        else -> "全部已启用规则"
+        fixedMode -> searchState.fixedTitle.ifBlank { singleSource?.name ?: "列表" }
+        singleSource != null -> singleSource.name
+        else -> "全部搜索站点"
+    }
+
+    LaunchedEffect(fixedMode, searchState.searchSourceId, searchState.listTarget) {
+        if (!fixedMode && !searchState.searchAllSources && !searchable && !searchState.hasLoaded && !searchState.isSearching) {
+            viewModel.reloadSearch()
+        }
     }
 
     Column(
@@ -115,7 +124,6 @@ fun SearchScreen(
             .fillMaxSize()
             .pageRootBackground()
             .statusBarsPadding()
-            // 外层不再统一留出系统导航栏高度，这里自行避开底部手势条/导航栏
             .navigationBarsPadding(),
     ) {
         Row(
@@ -124,38 +132,25 @@ fun SearchScreen(
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = {
+                if (fixedMode) viewModel.resetSearchToDiscoverMode()
+                onBack()
+            }) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
             }
-            if (directMode) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(21.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Rounded.ListAlt,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "该规则没有搜索字段，已直接加载列表",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            if (fixedMode && !searchable) {
+                Text(
+                    text = scopeName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 IconButton(onClick = { viewModel.reloadSearch() }) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "重新加载")
                 }
-            } else {
+            } else if (searchable) {
                 CapsuleSearchField(
                     value = searchState.query,
                     onValueChange = { viewModel.updateSearchQuery(it) },
@@ -181,10 +176,33 @@ fun SearchScreen(
                 ) {
                     Text("搜索", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(21.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.ListAlt, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "当前列表无需关键词，可直接加载",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = { viewModel.reloadSearch() }) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "重新加载")
+                }
             }
         }
 
-        if (enabledRules.isEmpty()) {
+        if (enabledRules.isEmpty() && !fixedMode) {
             EmptyStateCard(
                 icon = Icons.Rounded.Search,
                 title = "还没有可用的规则",
@@ -196,137 +214,123 @@ fun SearchScreen(
             return@Column
         }
 
-        SearchScopeButton(
-            text = if (searchState.searchRuleId.isBlank() && searchState.searchGroupLabel.isBlank()) "全部搜索规则" else scopeName,
-            detail = enabledRules.size.toString() + " 条规则 · " + ruleMode.label,
-            onClick = {
-                keyboard?.hide()
-                showRulePicker = true
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-        )
-
-        if (singleRule != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CapabilityTag(if (directMode) "无搜索字段 · 直接访问" else "支持搜索")
-                CapabilityTag(if (paged) "支持分页" else "不分页")
-                Text(
-                    singleRule.groupLabel + " · " + singleRule.role.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        if (!fixedMode) {
+            SearchScopeButton(
+                text = if (searchState.searchAllSources || searchState.searchSourceId.isBlank()) "全部搜索站点" else scopeName,
+                detail = if (searchState.searchAllSources) "全部" else (singleSource?.mode?.label ?: "站点"),
+                onClick = { showRulePicker = true },
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            if (singleSource != null) {
+                ListTargetChips(
+                    sourceHasSearch = singleSource.hasEndpoint(SiteEndpointType.SEARCH),
+                    sourceHasCategory = singleSource.hasEndpoint(SiteEndpointType.CATEGORY),
+                    lists = singleSource.lists.map { it.key to it.title },
+                    selected = searchState.listTarget,
+                    onSelect = { viewModel.selectListTarget(it) },
                 )
+                // 只有一个非搜索目标时切换条隐藏，补一行当前列表名
+                val onlyListTitle = singleListTitle(singleSource, searchState.listTarget)
+                if (onlyListTitle != null) {
+                    Text(
+                        text = onlyListTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
             }
+        } else {
+            Text(
+                text = scopeName,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+
+        if (showSort && endpoint?.sort != null) {
+            SortChips(
+                options = endpoint.sort!!.options.map { it.id to it.name },
+                selected = searchState.selectedSortId.ifBlank { endpoint.sort!!.options.firstOrNull()?.id.orEmpty() },
+                onSelect = { viewModel.selectSearchSort(it) },
+            )
+        }
+        if (showFilters && endpoint != null) {
+            ListFilterBars(
+                filters = listFilters,
+                selected = searchState.selectedFilters,
+                onSelect = { key, id -> viewModel.selectSearchFilter(key, id) },
+            )
         }
 
         when {
-            searchState.isSearching -> {
-                ShimmerVideoGrid(columns = 2)
+            searchState.isSearching && searchState.results.isEmpty() -> {
+                ShimmerVideoGrid(
+                    columns = if (layout == ListLayoutType.PORTRAIT_GRID) 3 else 2,
+                    modifier = Modifier.fillMaxSize().padding(16.dp),
+                )
             }
-
             searchState.results.isNotEmpty() -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = scopeName + " · " + searchState.results.size + " 条",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (paged) {
-                        Text(
-                            text = "第 " + searchState.currentPage + " 页",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
                 BouncyOverscrollBox(modifier = Modifier.fillMaxSize()) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        contentPadding = PaddingValues(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    PullToRefreshBox(
+                        isRefreshing = searchState.isRefreshing,
+                        onRefresh = { viewModel.reloadSearch() },
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(searchState.results, key = { it.sourceRuleId + ":" + it.id }) { item ->
-                            PosterVideoCard(
-                                item = item,
-                                onClick = { onOpenDetail(item) },
-                                videoLayout = videoLayout,
-                            )
-                        }
-                        if (paged) {
-                            item(span = { GridItemSpan(2) }) {
+                        VideoListGrid(
+                            items = searchState.results,
+                            layout = layout,
+                            onOpenDetail = onOpenDetail,
+                            onLoadMore = if (paging) ({ viewModel.loadNextSearchPage() }) else null,
+                            footer = {
                                 Box(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     when {
-                                        searchState.isLoadingMore -> CircularProgressIndicator(
-                                            modifier = Modifier.size(24.dp),
-                                            strokeWidth = 2.dp,
-                                        )
-                                        searchState.canLoadMore -> OutlinedButton(
-                                            onClick = { viewModel.loadNextSearchPage() },
-                                            shape = RoundedCornerShape(999.dp),
-                                        ) {
-                                            Text("加载下一页（第 " + (searchState.currentPage + 1) + " 页）")
+                                        searchState.isLoadingMore -> {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("正在加载更多…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
                                         }
-                                        else -> Text(
-                                            "没有更多了",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                                        !searchState.canLoadMore && paging -> {
+                                            Text("没有更多了", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                 }
-                            }
-                        }
+                            },
+                        )
                     }
                 }
             }
-
             searchState.error != null -> {
                 EmptyStateCard(
                     icon = Icons.Rounded.SearchOff,
-                    title = if (directMode) "没有加载到内容" else "未找到匹配内容",
+                    title = if (searchable) "未找到匹配内容" else "没有加载到内容",
                     subtitle = searchState.error ?: "",
                     primaryActionLabel = "重新加载",
-                    onPrimaryAction = { if (directMode) viewModel.reloadSearch() else viewModel.executeSearch() },
+                    onPrimaryAction = {
+                        if (searchable && searchState.query.isNotBlank()) viewModel.executeSearch()
+                        else viewModel.reloadSearch()
+                    },
                 )
             }
-
-            directMode -> {
+            !searchable -> {
                 EmptyStateCard(
                     icon = Icons.Rounded.ListAlt,
                     title = "尚未加载",
-                    subtitle = "这条规则没有搜索字段，可以直接访问列表",
+                    subtitle = "当前列表无需搜索词，可直接加载",
                     primaryActionLabel = "加载列表",
                     onPrimaryAction = { viewModel.reloadSearch() },
                 )
             }
-
             else -> {
-                if (history.isNotEmpty()) {
+                if (history.isNotEmpty() && searchable) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -334,12 +338,7 @@ fun SearchScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Rounded.History,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Spacer(Modifier.width(6.dp))
                                 Text("搜索历史", style = MaterialTheme.typography.titleSmall)
                             }
@@ -350,10 +349,7 @@ fun SearchScreen(
                             }
                         }
                         Spacer(Modifier.height(8.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             history.forEach { kw ->
                                 InputChip(
                                     selected = false,
@@ -366,9 +362,7 @@ fun SearchScreen(
                                         Icon(
                                             Icons.Rounded.Close,
                                             contentDescription = "删除",
-                                            modifier = Modifier
-                                                .size(14.dp)
-                                                .clickable { viewModel.removeSearchHistoryItem(kw) },
+                                            modifier = Modifier.size(14.dp).clickable { viewModel.removeSearchHistoryItem(kw) },
                                         )
                                     },
                                 )
@@ -376,33 +370,26 @@ fun SearchScreen(
                         }
                     }
                 } else {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        EmptyStateCard(
-                            icon = Icons.Rounded.Search,
-                            title = "输入关键词开始搜索",
-                            subtitle = "当前范围：" + scopeName + "。没有搜索字段的规则可以在上方选择后直接浏览列表。",
-                        )
-                    }
+                    EmptyStateCard(
+                        icon = Icons.Rounded.Search,
+                        title = "输入关键词开始搜索",
+                        subtitle = "可切换站点与列表类型；部分列表支持排序和筛选。",
+                    )
                 }
             }
         }
     }
 
-    if (showRulePicker) {
+    if (showRulePicker && !fixedMode) {
         SearchRulePickerSheet(
-            groups = groups,
-            selectedRuleId = searchState.searchRuleId,
-            selectedGroupLabel = searchState.searchGroupLabel,
+            sources = enabledRules,
+            selectedSourceId = if (searchState.searchAllSources) "" else searchState.searchSourceId,
             onSelectAll = {
                 viewModel.selectSearchScope(all = true)
                 showRulePicker = false
             },
-            onSelectGroup = { label ->
-                viewModel.selectSearchScope(all = false, groupLabel = label)
-                showRulePicker = false
-            },
-            onSelectRule = { id ->
-                viewModel.selectSearchScope(all = false, ruleId = id)
+            onSelectSource = { id ->
+                viewModel.selectSearchScope(all = false, sourceId = id)
                 showRulePicker = false
             },
             onDismiss = { showRulePicker = false },
@@ -410,15 +397,82 @@ fun SearchScreen(
     }
 }
 
+private fun singleListTitle(source: SiteSource, target: String): String? {
+    val count = (if (source.hasEndpoint(SiteEndpointType.SEARCH)) 1 else 0) +
+        (if (source.hasEndpoint(SiteEndpointType.CATEGORY)) 1 else 0) + source.lists.size
+    if (count != 1 || target == "search") return null
+    if (target == "category") return "分类"
+    return source.lists.firstOrNull { "list:" + it.key == target }?.title
+}
+
 @Composable
-private fun CapabilityTag(text: String) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+private fun ListTargetChips(
+    sourceHasSearch: Boolean,
+    sourceHasCategory: Boolean,
+    lists: List<Pair<String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    val chips = buildList {
+        if (sourceHasSearch) add("search" to "搜索")
+        if (sourceHasCategory) add("category" to "分类")
+        lists.forEach { (key, title) -> add("list:$key" to title) }
+    }
+    if (chips.size <= 1) return
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+        lazyItems(chips, key = { it.first }) { (id, label) ->
+            InputChip(selected = selected == id, onClick = { onSelect(id) }, label = { Text(label) })
+        }
+    }
+}
+
+@Composable
+private fun SortChips(
+    options: List<Pair<String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        lazyItems(options, key = { it.first }) { (id, name) ->
+            InputChip(selected = selected == id, onClick = { onSelect(id) }, label = { Text(name) })
+        }
+    }
+}
+
+@Composable
+private fun ListFilterBars(
+    filters: List<SiteListFilter>,
+    selected: Map<String, String>,
+    onSelect: (String, String) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        filters.forEach { filter ->
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item {
+                    InputChip(
+                        selected = selected[filter.key].isNullOrBlank(),
+                        onClick = { onSelect(filter.key, "") },
+                        label = { Text(filter.name.ifBlank { "全部" }) },
+                    )
+                }
+                lazyItems(filter.options, key = { it.id }) { opt ->
+                    InputChip(
+                        selected = selected[filter.key] == opt.id,
+                        onClick = { onSelect(filter.key, opt.id) },
+                        label = { Text(opt.name) },
+                    )
+                }
+            }
+        }
     }
 }
 

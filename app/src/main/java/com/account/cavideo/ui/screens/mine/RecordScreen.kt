@@ -146,7 +146,7 @@ fun RecordScreen(
                                     onClick = { onOpenDetail(item.toVideoItem()) },
                                     progress = if (item.durationMs > 0L) item.progressFraction else null,
                                     onDelete = { viewModel.removeHistoryItem(item.id) },
-                                    videoLayout = AppRuleMode.fromPrefix(item.groupLabel) == AppRuleMode.VIDEO,
+                                    videoLayout = viewModel.sourceModeFor(item.sourceRuleId, item.groupLabel) == AppRuleMode.VIDEO,
                                 )
                                 if (item.playUrl.isNotBlank()) {
                                     Text(
@@ -182,7 +182,7 @@ fun RecordScreen(
                             PosterVideoCard(
                                 item = fav.toVideoItem(),
                                 onClick = { onOpenDetail(fav.toVideoItem()) },
-                                videoLayout = AppRuleMode.fromPrefix(fav.groupLabel) == AppRuleMode.VIDEO,
+                                videoLayout = viewModel.sourceModeFor(fav.sourceRuleId, fav.groupLabel) == AppRuleMode.VIDEO,
                             )
                         }
                     }

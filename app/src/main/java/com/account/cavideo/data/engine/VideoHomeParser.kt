@@ -1,6 +1,6 @@
 package com.account.cavideo.data.engine
 
-import com.account.cavideo.data.model.SavedWebParserRule
+import com.account.cavideo.data.model.SiteSource
 import com.account.cavideo.data.model.VideoHomeCategory
 import com.account.cavideo.data.model.VideoHomeData
 import com.account.cavideo.data.model.VideoHomeFilterConfig
@@ -12,7 +12,7 @@ import org.json.JSONObject
 
 object VideoHomeParser {
 
-    private val placeholderRegex = Regex("""\$\{([^}]+)\}""")
+    private val placeholderRegex = Regex("""\$?\{([^}]+)\}""")
     private val fullLayoutValues = setOf("full", "wide", "banner", "single")
 
     fun isVideoHomeRecord(record: Map<String, Any?>): Boolean {
@@ -24,8 +24,7 @@ object VideoHomeParser {
     fun parseFromRecords(
         records: List<Map<String, Any?>>,
         baseUrl: String,
-        homeRule: SavedWebParserRule? = null,
-        allRules: List<SavedWebParserRule> = emptyList(),
+        source: SiteSource? = null,
     ): VideoHomeData? {
         val record = records.firstOrNull { isVideoHomeRecord(it) } ?: return null
         val rootFirstFull = parseBool(record["firstFull"])
@@ -35,7 +34,7 @@ object VideoHomeParser {
         val rootCategoryFirstFull = parseBool(record["categoryFirstFull"]) ?: rootFirstFull
 
         val hotMaps = asMapList(record["hot"])
-        val hotList = hotMaps.mapNotNull { mapVideoItem(it, baseUrl, homeRule) }
+        val hotList = hotMaps.mapNotNull { mapVideoItem(it, baseUrl, source) }
         val hotFirstFull = rootHotFirstFull ?: isFirstItemFull(hotMaps.firstOrNull())
 
         val categories = asMapList(record["categories"]).mapNotNull { cat ->
@@ -43,28 +42,27 @@ object VideoHomeParser {
             if (name.isBlank()) return@mapNotNull null
             val rawUrl = str(cat["url"]).ifBlank { str(cat["href"]) }
             val resolvedUrl = if (rawUrl.isNotBlank()) WebParserEngine.resolveUrl(rawUrl, baseUrl) else ""
-            val ruleName = str(cat["rule"])
-            val workRule = findRuleByName(ruleName, allRules) ?: homeRule
             val workMaps = asMapList(cat["works"])
-            val works = workMaps.mapNotNull { work -> mapVideoItem(work, baseUrl, workRule) }
+            val works = workMaps.mapNotNull { work -> mapVideoItem(work, baseUrl, source) }
             val catFlag = parseBool(cat["firstFull"])
                 ?: parseBool(cat["singleFirst"])
                 ?: rootCategoryFirstFull
             VideoHomeCategory(
                 name = name,
+                id = str(cat["id"]).ifBlank { str(cat["type_id"]) },
                 url = resolvedUrl,
-                ruleName = ruleName,
                 works = works,
                 firstFull = catFlag ?: isFirstItemFull(workMaps.firstOrNull()),
             )
         }
-        val filters = parseFilters(record["filter"])
+        val parsedFilters = parseFilters(record["filter"])
+        val mergedFilters = source?.filters?.takeIf { it.isNotEmpty() } ?: parsedFilters
         val data = VideoHomeData(
             baseUrl = baseUrl,
             hot = hotList,
             hotFirstFull = hotFirstFull,
             categories = categories,
-            filters = filters,
+            filters = mergedFilters,
         )
         return if (data.isEmpty) null else data
     }
@@ -72,27 +70,13 @@ object VideoHomeParser {
     fun parseFromJson(
         rawJson: String,
         baseUrl: String,
-        homeRule: SavedWebParserRule? = null,
-        allRules: List<SavedWebParserRule> = emptyList(),
+        source: SiteSource? = null,
     ): VideoHomeData? {
         val text = rawJson.trim().removePrefix("\uFEFF")
         if (!text.startsWith("{")) return null
         val obj = runCatching { JSONObject(text) }.getOrNull() ?: return null
-        return parseFromRecords(listOf(jsonObjectToMap(obj)), baseUrl, homeRule, allRules)
+        return parseFromRecords(listOf(jsonObjectToMap(obj)), baseUrl, source)
     }
-
-    fun findRuleByName(ruleName: String, rules: List<SavedWebParserRule>): SavedWebParserRule? {
-        val target = ruleName.trim()
-        if (target.isEmpty()) return null
-        return rules.firstOrNull { it.enabled && it.name.trim().equals(target, ignoreCase = true) }
-            ?: rules.firstOrNull { it.name.trim().equals(target, ignoreCase = true) }
-    }
-
-    fun resolveCategoryRule(
-        category: VideoHomeCategory,
-        homeRule: SavedWebParserRule?,
-        allRules: List<SavedWebParserRule>,
-    ): SavedWebParserRule? = findRuleByName(category.ruleName, allRules) ?: homeRule
 
     fun buildFilterUrl(
         baseUrl: String,
@@ -104,34 +88,59 @@ object VideoHomeParser {
         val hasSelection = selectedFilters.values.any { it.isNotBlank() }
         val template = filterConfig?.urlTemplate?.trim().orEmpty()
         val defaultRaw = filterConfig?.defaultUrl?.trim()?.ifBlank { category.url.trim() } ?: category.url.trim()
+        fun valueOf(key: String) = if (key == "page" || key == "pg") page.toString() else selectedFilters[key].orEmpty()
+        // 先处理可选块 [..] 与空的 /key/${key} 段，再替换占位符
+        fun prepare(template: String) = SiteRequestBuilder.applyOptionalSegments(template, ::valueOf)
         val raw = when {
-            !hasSelection && page <= 1 -> defaultRaw
-            // 未选筛选翻页时，默认地址自带页码占位符则沿用默认地址
-            !hasSelection && hasPagePlaceholder(defaultRaw) -> defaultRaw
+            !hasSelection && page <= 1 -> prepare(defaultRaw)
+            !hasSelection && hasPagePlaceholder(defaultRaw) -> prepare(defaultRaw)
             template.isNotBlank() && (hasSelection || hasPagePlaceholder(template)) -> {
-                val filled = placeholderRegex.replace(template) { match ->
+                val filled = placeholderRegex.replace(prepare(template)) { match ->
                     val key = match.groupValues[1].trim()
-                    if (key == "page") page.toString() else selectedFilters[key].orEmpty()
+                    when {
+                        key == "page" || key == "pg" -> page.toString()
+                        else -> selectedFilters[key].orEmpty()
+                    }
                 }
                 if (page > 1 && !hasPagePlaceholder(template)) appendPageParam(filled, page) else filled
             }
-            page > 1 -> appendPageParam(defaultRaw, page)
-            else -> defaultRaw
-        }.replace("{page}", page.toString())
-        return if (raw.isBlank()) "" else WebParserEngine.resolveUrl(raw, baseUrl)
+            page > 1 -> appendPageParam(prepare(defaultRaw), page)
+            else -> prepare(defaultRaw)
+        }.replace("\${page}", page.toString()).replace("{page}", page.toString())
+            .replace("\${pg}", page.toString()).replace("{pg}", page.toString())
+        // 空占位符留下的连续斜杠合并（协议后的 // 不动）
+        val q = raw.indexOf('?').let { if (it < 0) raw.length else it }
+        val schemeEnd = raw.indexOf("://").let { if (it < 0) 0 else it + 3 }
+        val collapsed = if (schemeEnd > q) raw else raw.substring(0, schemeEnd) + raw.substring(schemeEnd, q).replace(Regex("/{2,}"), "/") + raw.substring(q)
+        val cleaned = dropEmptyQueryParams(collapsed)
+        return if (cleaned.isBlank()) "" else WebParserEngine.resolveUrl(SiteRequestBuilder.encodePathValues(cleaned), baseUrl)
     }
 
-    private fun hasPagePlaceholder(url: String): Boolean = url.contains("{page}")
+    /** 去掉查询串里值为空的参数（未选的可选筛选项）；路径占位与 MacCMS 横杠分隔不动 */
+    private fun dropEmptyQueryParams(url: String): String {
+        val q = url.indexOf('?')
+        if (q < 0) return url
+        val kept = url.substring(q + 1).split('&').filter { part ->
+            val eq = part.indexOf('=')
+            part.isNotEmpty() && (eq < 0 || eq < part.length - 1)
+        }
+        val path = url.substring(0, q)
+        return if (kept.isEmpty()) path else path + "?" + kept.joinToString("&")
+    }
 
-    /** 模板没有页码占位符时的兜底分页：替换已有 page=/p= 参数，否则追加 ?page= / &page= */
+
+    private fun hasPagePlaceholder(url: String): Boolean =
+        url.contains("{page}") || url.contains("{pg}")
+
     private fun appendPageParam(url: String, page: Int): String = when {
         Regex("[?&]page=\\d*").containsMatchIn(url) -> url.replace(Regex("([?&]page=)\\d*")) { it.groupValues[1] + page }
+        Regex("[?&]pg=\\d*").containsMatchIn(url) -> url.replace(Regex("([?&]pg=)\\d*")) { it.groupValues[1] + page }
         Regex("[?&]p=\\d*").containsMatchIn(url) -> url.replace(Regex("([?&]p=)\\d*")) { it.groupValues[1] + page }
         url.contains("?") -> "$url&page=$page"
         else -> "$url?page=$page"
     }
 
-    internal fun parseFilters(raw: Any?): List<VideoHomeFilterConfig> {
+    fun parseFilters(raw: Any?): List<VideoHomeFilterConfig> {
         val entries: List<Map<String, Any?>> = when (raw) {
             is String -> {
                 val trimmed = raw.trim()
@@ -191,20 +200,19 @@ object VideoHomeParser {
 
     private fun isFirstItemFull(item: Map<String, Any?>?): Boolean {
         if (item == null) return false
-        if (parseBool(item["fullWidth"]) == true) return true
-        if (parseBool(item["featured"]) == true) return true
-        if (parseBool(item["singleRow"]) == true) return true
-        if (parseBool(item["isIndex"]) == true) return true
-        if (str(item["span"]) == "1" || str(item["columns"]) == "1") return true
-        return str(item["layout"]).lowercase() in fullLayoutValues
+        parseBool(item["full"])?.let { return it }
+        parseBool(item["firstFull"])?.let { return it }
+        parseBool(item["single"])?.let { return it }
+        val layout = str(item["layout"]).ifBlank { str(item["span"]) }.lowercase()
+        return layout in fullLayoutValues
     }
 
     private fun parseBool(value: Any?): Boolean? = when (value) {
         is Boolean -> value
         is Number -> value.toInt() != 0
         is String -> when (value.trim().lowercase()) {
-            "true", "1", "yes", "on" -> true
-            "false", "0", "no", "off" -> false
+            "true", "1", "yes" -> true
+            "false", "0", "no" -> false
             else -> null
         }
         else -> null
@@ -213,58 +221,52 @@ object VideoHomeParser {
     private fun mapVideoItem(
         map: Map<String, Any?>,
         baseUrl: String,
-        rule: SavedWebParserRule?,
+        source: SiteSource?,
     ): VideoItem? {
         val name = str(map["name"]).ifBlank { str(map["title"]) }
-        val pic = resolveField(map, baseUrl, "pic", "cover", "img")
         val url = resolveField(map, baseUrl, "url", "href", "link")
-        if (name.isBlank() && pic.isBlank() && url.isBlank()) return null
+        val pic = resolveField(map, baseUrl, "pic", "img", "image", "cover", "poster", "thumb")
+        if (name.isBlank() && url.isBlank() && pic.isBlank()) return null
 
-        val sourceRuleId = rule?.id.orEmpty()
-        val id = (url.ifBlank { "$sourceRuleId:$name:$pic" }).hashCode().toString()
-        val rawStrings = map.entries
-            .mapNotNull { (k, v) ->
-                val s = str(v)
-                if (k.isNotBlank() && s.isNotBlank()) k to s else null
-            }
-            .toMap()
-
+        val sourceId = source?.id.orEmpty()
+        val sourceName = source?.name.orEmpty()
+        val id = str(map["id"]).ifBlank {
+            if (url.isNotBlank()) "${sourceId}_" + url.hashCode() else "${sourceId}_" + name.hashCode()
+        }
         return VideoItem(
             id = id,
-            name = name.ifBlank { str(map["number"]).ifBlank { "未命名视频" } },
+            name = name.ifBlank { url },
             pic = pic,
             url = url,
-            desc = str(map["desc"]),
-            date = str(map["date"]).ifBlank { str(map["lastDate"]) },
+            date = str(map["date"]).ifBlank { str(map["time"]) },
+            type = str(map["type"]).ifBlank { str(map["category"]).ifBlank { str(map["tag"]) } },
             duration = str(map["duration"]),
-            remark = str(map["remark"]).ifBlank { str(map["videos"]) },
-            corner = str(map["corner"]),
-            type = str(map["type"]),
-            number = str(map["number"]),
-            sourceRuleId = sourceRuleId,
-            sourceRuleName = rule?.name.orEmpty(),
-            groupLabel = rule?.groupLabel.orEmpty(),
-            rawFields = rawStrings,
+            desc = str(map["desc"]).ifBlank { str(map["description"]).ifBlank { str(map["intro"]) } },
+            remark = str(map["remark"]).ifBlank { str(map["status"]).ifBlank { str(map["badge"]) } },
+            sourceRuleId = sourceId,
+            sourceRuleName = sourceName,
+            groupLabel = sourceId,
         )
     }
 
     private fun resolveField(map: Map<String, Any?>, baseUrl: String, vararg keys: String): String {
         for (key in keys) {
-            val raw = str(map[key])
-            if (raw.isNotEmpty()) return WebParserEngine.resolveUrl(raw, baseUrl)
+            val v = str(map[key])
+            if (v.isNotBlank()) return WebParserEngine.resolveUrl(v, baseUrl)
         }
         return ""
     }
 
     private fun str(value: Any?): String = when (value) {
-        null, JSONObject.NULL -> ""
+        null -> ""
         is String -> value.trim()
-        is Number, is Boolean -> value.toString().trim()
+        is Number, is Boolean -> value.toString()
         else -> ""
     }
 
+    @Suppress("UNCHECKED_CAST")
     private fun asMap(value: Any?): Map<String, Any?>? = when (value) {
-        is Map<*, *> -> value.entries.associate { (k, v) -> k.toString() to v }
+        is Map<*, *> -> value as? Map<String, Any?>
         is JSONObject -> jsonObjectToMap(value)
         else -> null
     }

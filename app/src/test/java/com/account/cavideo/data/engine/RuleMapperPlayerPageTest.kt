@@ -1,9 +1,6 @@
 package com.account.cavideo.data.engine
 
-import com.account.cavideo.data.model.ParseTree
-import com.account.cavideo.data.model.SavedWebParserRule
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -103,17 +100,4 @@ class RuleMapperPlayerPageTest {
         assertEquals("", info.src)
     }
 
-    @Test
-    fun findsEnabledPlayerRuleInSameGroup() {
-        val rules = listOf(
-            SavedWebParserRule(id = "d", name = "general-video-detail", tree = ParseTree()),
-            SavedWebParserRule(id = "other", name = "other-video-Player", tree = ParseTree()),
-            SavedWebParserRule(id = "off", name = "general-video-player-old", tree = ParseTree(), enabled = false),
-            SavedWebParserRule(id = "p", name = "general-video-player", tree = ParseTree()),
-        )
-        assertEquals("p", RuleMapper.findPlayerPageRule(rules, "general")?.id)
-        assertEquals("other", RuleMapper.findPlayerPageRule(rules, "other")?.id)
-        assertNull(RuleMapper.findPlayerPageRule(rules, "missing"))
-        assertNull(RuleMapper.findPlayerPageRule(rules.filter { it.id != "p" }, "general"))
-    }
 }

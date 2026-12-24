@@ -60,7 +60,7 @@ fun MineScreen(
     onOpenHomeSourceSettings: () -> Unit,
     onOpenRecord: () -> Unit,
 ) {
-    val rules by viewModel.rules.collectAsState()
+    val sources by viewModel.sources.collectAsState()
     val favorites by viewModel.favorites.collectAsState()
     val history by viewModel.watchHistory.collectAsState()
     val settings by viewModel.settings.collectAsState()
@@ -79,11 +79,12 @@ fun MineScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(AccentIndigo, Color(0xFF8B5CF6), AccentRose)
-                            )
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Brush.linearGradient(listOf(AccentIndigo.copy(alpha = 0.26f), AccentRose.copy(alpha = 0.16f))))
+                        .border(
+                            0.8.dp,
+                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.5f), MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))),
+                            RoundedCornerShape(24.dp),
                         )
                         .padding(20.dp),
                 ) {
@@ -92,19 +93,20 @@ fun MineScreen(
                             Text(
                                 text = "CAVideo",
                                 style = MaterialTheme.typography.headlineMedium,
-                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
                                 text = "兼容 Vue WorkBench 规则引擎 · 原生影音浏览体验",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.85f),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            StatBadge("解析规则", rules.size.toString())
+                            StatBadge("站点源", sources.size.toString())
                             StatBadge("我的收藏", favorites.size.toString())
                             StatBadge("观看历史", history.size.toString())
                         }
@@ -158,14 +160,14 @@ fun MineScreen(
                     Column {
                         SettingRow(
                             icon = Icons.Rounded.Tune,
-                            title = "WorkBench 规则管理",
-                            subtitle = "已导入 ${rules.size} 条规则 · 支持导入、调试、分组",
+                            title = "站点源管理 (v2)",
+                            subtitle = "已导入 ${sources.size} 个站点源 · 支持 HTML / JSON / MacCMS",
                             onClick = onOpenRuleManager,
                         )
                         SettingRow(
                             icon = Icons.Rounded.Tune,
                             title = "首页数据源",
-                            subtitle = "指定一条规则，或配置自定义接口",
+                            subtitle = "选择首页站点源与浏览模式列数",
                             onClick = onOpenHomeSourceSettings,
                         )
                         SettingRow(
@@ -228,12 +230,12 @@ private fun StatBadge(label: String, value: String) {
             text = value,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
-            color = Color.White,
+            color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.8f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

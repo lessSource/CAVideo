@@ -97,7 +97,7 @@ fun DetailScreen(
     val actors = remember(detail?.actors) {
         detail?.actors?.distinctBy { it.url.ifBlank { it.name } }.orEmpty()
     }
-    val videoLayout = AppRuleMode.fromPrefix(item?.groupLabel) == AppRuleMode.VIDEO
+    val videoLayout = viewModel.sourceModeFor(item?.sourceRuleId, item?.groupLabel) == AppRuleMode.VIDEO
     if (item == null) {
         Box(
             modifier = Modifier
@@ -741,6 +741,7 @@ fun DetailScreen(
                                         onClick = { onOpenRelated(work) },
                                         modifier = Modifier.width(cardWidth),
                                         videoLayout = videoLayout,
+                                        portraitPlaceholder = false,
                                     )
                                 }
                             }

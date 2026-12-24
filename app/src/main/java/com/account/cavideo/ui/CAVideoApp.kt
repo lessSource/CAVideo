@@ -184,7 +184,23 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                             PageBackgroundContainer(settings.backgroundFor(BackgroundPage.HOME)) {
                                 HomeScreen(
                                     viewModel = viewModel,
-                                    onOpenSearch = { navController.navigate("search") },
+                                    onOpenSearch = {
+                                        if (viewModel.searchState.value.fixedMode) {
+                                            viewModel.resetSearchToDiscoverMode()
+                                        }
+                                        navController.navigate("search")
+                                    },
+                                    onOpenFixedList = { sourceId, title, listTarget, overrideUrl, categoryTypeId, initialFilters ->
+                                        viewModel.openFixedList(
+                                            sourceId = sourceId,
+                                            title = title,
+                                            listTarget = listTarget,
+                                            overrideUrl = overrideUrl,
+                                            categoryTypeId = categoryTypeId,
+                                            initialFilters = initialFilters,
+                                        )
+                                        navController.navigate("search")
+                                    },
                                     onOpenDetail = { item ->
                                         viewModel.openVideoDetail(item)
                                         navController.navigate("detail")
