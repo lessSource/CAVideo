@@ -1,6 +1,7 @@
 package com.account.cavideo.ui.screens.detail
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,12 +27,9 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,6 +51,7 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.data.model.WatchHistoryItem
+import com.account.cavideo.ui.components.GlassSurface
 import com.account.cavideo.ui.components.ImagePlaceholder
 import com.account.cavideo.ui.components.StatusPill
 import com.account.cavideo.ui.components.rememberPlaceholderPainter
@@ -262,54 +262,62 @@ internal fun BoxScope.DetailBottomActionBar(
     onToggleFavorite: () -> Unit,
     onPlayClick: () -> Unit,
 ) {
-        Surface(
+    // 与底部导航栏同款的悬浮玻璃胶囊
+    GlassSurface(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp)
+            .fillMaxWidth()
+            .height(55.dp),
+    ) {
+        Row(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth(),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-            shadowElevation = 8.dp,
+                .fillMaxSize()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(percent = 50))
+                    .clickable { onToggleFavorite() }
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedButton(
-                    onClick = { onToggleFavorite() },
-                    modifier = Modifier.height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
-                ) {
-                    Icon(
-                        if (isFav) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                        contentDescription = null,
-                        tint = if (isFav) AccentRose else MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (isFav) "已收藏" else "追剧")
-                }
-                Button(
-                    onClick = onPlayClick,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentIndigo),
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (canResume) "继续播放" + (watchedEpisodeName?.takeIf { it.isNotBlank() }?.let { " · " + it } ?: "")
-                        else "立即播放",
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Icon(
+                    if (isFav) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                    contentDescription = null,
+                    tint = if (isFav) AccentRose else MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(if (isFav) "已收藏" else "追剧", color = MaterialTheme.colorScheme.onSurface)
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(AccentIndigo.copy(alpha = 0.88f))
+                    .clickable { onPlayClick() }
+                    .padding(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (canResume) "继续播放" + (watchedEpisodeName?.takeIf { it.isNotBlank() }?.let { " · " + it } ?: "")
+                    else "立即播放",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
+    }
 }
 
 @Composable

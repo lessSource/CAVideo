@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -648,7 +649,9 @@ internal fun BoxScope.ScrollToTopButton(gridState: LazyGridState) {
         visible = visible,
         modifier = Modifier
             .align(Alignment.BottomEnd)
-            .padding(end = 16.dp, bottom = 16.dp),
+            // 避开悬浮玻璃底栏：系统导航栏 + 底栏底部间距 10dp + 底栏高 60dp + 间距 16dp
+            .navigationBarsPadding()
+            .padding(end = 16.dp, bottom = 66.dp),
         enter = fadeIn() + scaleIn(initialScale = 0.8f),
         exit = fadeOut() + scaleOut(targetScale = 0.8f),
     ) {

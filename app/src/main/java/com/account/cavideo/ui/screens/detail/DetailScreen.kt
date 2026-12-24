@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -177,15 +179,13 @@ fun DetailScreen(
             .fillMaxSize()
             .pageRootBackground(),
     ) {
-        BouncyOverscrollBox(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = 76.dp)
-                .navigationBarsPadding()
-        ) {
+        BouncyOverscrollBox(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                // 视频模式内容延伸到悬浮操作栏后面，底部留出操作栏高度；浏览模式只保留系统导航栏安全区
+                contentPadding = PaddingValues(
+                    bottom = (if (videoLayout) 96.dp else 24.dp) + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                ),
             ) {
                 // Immersive Soft Header + Poster (low-res decode avoids GPU blur jank during enter animation)
                 item(key = "detail_header") {
@@ -750,14 +750,16 @@ fun DetailScreen(
             }
         }
 
-        // 底部固定操作栏
-        DetailBottomActionBar(
-            isFav = isFav,
-            canResume = canResume,
-            watchedEpisodeName = watched?.episodeName,
-            onToggleFavorite = { viewModel.toggleFavorite(item) },
-            onPlayClick = if (canResume) resumePlay else playMain,
-        )
+        // 底部固定操作栏：浏览模式没有播放入口，不显示
+        if (videoLayout) {
+            DetailBottomActionBar(
+                isFav = isFav,
+                canResume = canResume,
+                watchedEpisodeName = watched?.episodeName,
+                onToggleFavorite = { viewModel.toggleFavorite(item) },
+                onPlayClick = if (canResume) resumePlay else playMain,
+            )
+        }
 
         val galleryIndex = lightboxIndex
         if (galleryIndex != null && detail != null && detail.previews.isNotEmpty()) {

@@ -57,6 +57,7 @@ import com.account.cavideo.ui.player.logic.PlaybackMode
 import com.account.cavideo.ui.player.logic.PlayerPlaybackLogic
 import com.account.cavideo.ui.player.nativeplayer.CAVideoGsyPlayer
 import com.account.cavideo.ui.player.nativeplayer.NativePlayerHost
+import com.account.cavideo.ui.components.pageRootBackground
 import com.account.cavideo.ui.player.nativeplayer.releaseGsyPlayer
 import com.account.cavideo.ui.player.webview.WebViewPlayerWithExtractor
 import com.account.cavideo.ui.player.webview.destroyWebViewSafely
@@ -188,6 +189,7 @@ fun PlayerScreen(
         }
     }
 
+
     // 退出时先返回，播放器与播放任务留到页面滑出后再释放。
     // 若在这里清空 playerRequest，返回动画期间播放页会先变成「暂无播放任务」。
     val handleDirectExit: () -> Unit = {
@@ -292,7 +294,7 @@ fun PlayerScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isLandscape) Color.Black else MaterialTheme.colorScheme.background),
+            .then(if (isLandscape) Modifier.background(Color.Black) else Modifier.pageRootBackground()),
     ) {
         Box(
             modifier = if (isLandscape) {
@@ -300,9 +302,9 @@ fun PlayerScreen(
                     .fillMaxSize()
                     .background(Color.Black)
             } else {
+                // 状态栏区域跟随页面背景，只有下方 16:9 视频区保持纯黑
                 Modifier
                     .fillMaxWidth()
-                    .background(Color.Black)
                     .statusBarsPadding()
             },
         ) {

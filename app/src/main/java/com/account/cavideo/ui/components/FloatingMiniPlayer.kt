@@ -71,7 +71,7 @@ fun FloatingMiniPlayer(
     val cardWidth = 220.dp
     val cardHeight = 124.dp
     val marginPx = with(density) { 12.dp.toPx() }
-    val bottomReservedPx = with(density) { 96.dp.toPx() }
+    val bottomReservedPx = with(density) { 112.dp.toPx() }
     val topReservedPx = with(density) { 48.dp.toPx() }
 
     var isPlaying by remember(exoPlayer) { mutableStateOf(exoPlayer.isPlaying || exoPlayer.playWhenReady) }

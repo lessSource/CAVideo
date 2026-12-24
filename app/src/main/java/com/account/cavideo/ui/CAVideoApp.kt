@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -27,12 +29,9 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -51,6 +50,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.account.cavideo.data.model.BackgroundPage
 import com.account.cavideo.ui.components.FloatingMiniPlayer
+import com.account.cavideo.ui.components.GlassSurface
 import com.account.cavideo.ui.components.LocalPlaceholderImageMode
 import com.account.cavideo.ui.components.PageBackgroundContainer
 import com.account.cavideo.ui.screens.detail.DetailScreen
@@ -102,19 +102,23 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
     val currentRoute = navBackStackEntry?.destination?.route
 
     CAVideoTheme(themeMode = settings.themeMode) {
-      CompositionLocalProvider(LocalPlaceholderImageMode provides settings.placeholderImageMode) {
-        // 根容器高度固定为全屏：底部导航栏放在 home / mine 各自的路由内部，
-        // 路由切换时外层不再改变内容高度，避免二级页返回时被向上挤压。
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
+        CompositionLocalProvider(LocalPlaceholderImageMode provides settings.placeholderImageMode) {
+            // 根容器高度固定为全屏：底部导航栏放在 home / mine 各自的路由内部，
+            // 路由切换时外层不再改变内容高度，避免二级页返回时被向上挤压。
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
                 NavHost(
                     navController = navController,
                     startDestination = "home",
                     enterTransition = {
-                        if (isTopLevelSwitch(initialState.destination.route, targetState.destination.route)) {
+                        if (isTopLevelSwitch(
+                                initialState.destination.route,
+                                targetState.destination.route
+                            )
+                        ) {
                             fadeIn(tween(150))
                         } else {
                             slideInHorizontally(
@@ -124,7 +128,11 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                         }
                     },
                     exitTransition = {
-                        if (isTopLevelSwitch(initialState.destination.route, targetState.destination.route)) {
+                        if (isTopLevelSwitch(
+                                initialState.destination.route,
+                                targetState.destination.route
+                            )
+                        ) {
                             fadeOut(tween(150))
                         } else {
                             slideOutHorizontally(
@@ -134,7 +142,11 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                         }
                     },
                     popEnterTransition = {
-                        if (isTopLevelSwitch(initialState.destination.route, targetState.destination.route)) {
+                        if (isTopLevelSwitch(
+                                initialState.destination.route,
+                                targetState.destination.route
+                            )
+                        ) {
                             fadeIn(tween(150))
                         } else {
                             slideInHorizontally(
@@ -144,7 +156,11 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                         }
                     },
                     popExitTransition = {
-                        if (isTopLevelSwitch(initialState.destination.route, targetState.destination.route)) {
+                        if (isTopLevelSwitch(
+                                initialState.destination.route,
+                                targetState.destination.route
+                            )
+                        ) {
                             fadeOut(tween(150))
                         } else {
                             slideOutHorizontally(
@@ -157,7 +173,6 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                     composable("home") {
                         MainTabScaffold(
                             currentRoute = "home",
-                            barActive = settings.backgroundFor(BackgroundPage.HOME).isActive,
                             onSelectTab = { route ->
                                 navController.navigate(route) {
                                     popUpTo("home") { saveState = true }
@@ -167,43 +182,42 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                             },
                         ) {
                             PageBackgroundContainer(settings.backgroundFor(BackgroundPage.HOME)) {
-                            HomeScreen(
-                                viewModel = viewModel,
-                                onOpenSearch = { navController.navigate("search") },
-                                onOpenDetail = { item ->
-                                    viewModel.openVideoDetail(item)
-                                    navController.navigate("detail")
-                                },
-                                onOpenRuleManager = { navController.navigate("rules") },
-                                onOpenHomeSourceSettings = { navController.navigate("home_source_settings") },
-                            )
+                                HomeScreen(
+                                    viewModel = viewModel,
+                                    onOpenSearch = { navController.navigate("search") },
+                                    onOpenDetail = { item ->
+                                        viewModel.openVideoDetail(item)
+                                        navController.navigate("detail")
+                                    },
+                                    onOpenRuleManager = { navController.navigate("rules") },
+                                    onOpenHomeSourceSettings = { navController.navigate("home_source_settings") },
+                                )
                             }
                         }
                     }
                     composable("record") {
                         PageBackgroundContainer(settings.backgroundFor(BackgroundPage.RECORD)) {
-                        RecordScreen(
-                            viewModel = viewModel,
-                            onBack = { navController.popBackStack() },
-                            onOpenDetail = { item ->
-                                viewModel.openVideoDetail(item)
-                                navController.navigate("detail")
-                            },
-                            onResumePlay = { hist ->
-                                viewModel.launchPlayer(
-                                    item = hist.toVideoItem(),
-                                    playUrl = hist.playUrl.ifBlank { hist.url },
-                                    episodeName = hist.episodeName,
-                                )
-                                navController.navigate("player")
-                            },
-                        )
+                            RecordScreen(
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenDetail = { item ->
+                                    viewModel.openVideoDetail(item)
+                                    navController.navigate("detail")
+                                },
+                                onResumePlay = { hist ->
+                                    viewModel.launchPlayer(
+                                        item = hist.toVideoItem(),
+                                        playUrl = hist.playUrl.ifBlank { hist.url },
+                                        episodeName = hist.episodeName,
+                                    )
+                                    navController.navigate("player")
+                                },
+                            )
                         }
                     }
                     composable("mine") {
                         MainTabScaffold(
                             currentRoute = "mine",
-                            barActive = settings.backgroundFor(BackgroundPage.MINE).isActive,
                             onSelectTab = { route ->
                                 navController.navigate(route) {
                                     popUpTo("home") { saveState = true }
@@ -213,49 +227,49 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                             },
                         ) {
                             PageBackgroundContainer(settings.backgroundFor(BackgroundPage.MINE)) {
-                            MineScreen(
-                                viewModel = viewModel,
-                                onOpenRuleManager = { navController.navigate("rules") },
-                                onOpenPlayerSettings = { navController.navigate("player_settings") },
-                                onOpenAppearanceSettings = { navController.navigate("appearance_settings") },
-                                onOpenCacheClean = { navController.navigate("cache_clean") },
-                                onOpenAbout = { navController.navigate("about") },
-                                onOpenHomeSourceSettings = { navController.navigate("home_source_settings") },
-                                onOpenRecord = { navController.navigate("record") },
-                            )
+                                MineScreen(
+                                    viewModel = viewModel,
+                                    onOpenRuleManager = { navController.navigate("rules") },
+                                    onOpenPlayerSettings = { navController.navigate("player_settings") },
+                                    onOpenAppearanceSettings = { navController.navigate("appearance_settings") },
+                                    onOpenCacheClean = { navController.navigate("cache_clean") },
+                                    onOpenAbout = { navController.navigate("about") },
+                                    onOpenHomeSourceSettings = { navController.navigate("home_source_settings") },
+                                    onOpenRecord = { navController.navigate("record") },
+                                )
                             }
                         }
                     }
                     composable("search") {
                         PageBackgroundContainer(settings.backgroundFor(BackgroundPage.SEARCH)) {
-                        SearchScreen(
-                            viewModel = viewModel,
-                            onBack = { navController.popBackStack() },
-                            onOpenRuleManager = { navController.navigate("rules") },
-                            onOpenDetail = { item ->
-                                viewModel.openVideoDetail(item)
-                                navController.navigate("detail")
-                            },
-                        )
+                            SearchScreen(
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenRuleManager = { navController.navigate("rules") },
+                                onOpenDetail = { item ->
+                                    viewModel.openVideoDetail(item)
+                                    navController.navigate("detail")
+                                },
+                            )
                         }
                     }
                     composable("detail") {
                         PageBackgroundContainer(settings.backgroundFor(BackgroundPage.DETAIL)) {
-                        DetailScreen(
-                            viewModel = viewModel,
-                            onBack = { navController.popBackStack() },
-                            onPlay = { item, url, epName, eps, idx ->
-                                viewModel.launchPlayer(item, url, epName, eps, idx)
-                                navController.navigate("player")
-                            },
-                            onOpenRelated = { related ->
-                                viewModel.openVideoDetail(related)
-                            },
-                            onOpenActor = { actor, groupLabel ->
-                                viewModel.openUserProfile(actor, groupLabel)
-                                navController.navigate("user_profile")
-                            },
-                        )
+                            DetailScreen(
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                onPlay = { item, url, epName, eps, idx ->
+                                    viewModel.launchPlayer(item, url, epName, eps, idx)
+                                    navController.navigate("player")
+                                },
+                                onOpenRelated = { related ->
+                                    viewModel.openVideoDetail(related)
+                                },
+                                onOpenActor = { actor, groupLabel ->
+                                    viewModel.openUserProfile(actor, groupLabel)
+                                    navController.navigate("user_profile")
+                                },
+                            )
                         }
                     }
                     composable("user_profile") {
@@ -271,11 +285,13 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                         }
                     }
                     composable("player") {
-                        PlayerScreen(
-                            viewModel = viewModel,
-                            onBack = { navController.popBackStack() },
-                            onEnterMiniPlayer = { navController.popBackStack() },
-                        )
+                        PageBackgroundContainer(settings.globalBackground) {
+                            PlayerScreen(
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                onEnterMiniPlayer = { navController.popBackStack() },
+                            )
+                        }
                     }
                     composable("player_settings") {
                         val current by viewModel.settings.collectAsState()
@@ -320,19 +336,19 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                     }
                     composable("rules") {
                         PageBackgroundContainer(settings.globalBackground) {
-                        RuleManagerScreen(
-                            viewModel = viewModel,
-                            onBack = { navController.popBackStack() },
-                            onOpenTest = { navController.navigate("rule_test") },
-                        )
+                            RuleManagerScreen(
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenTest = { navController.navigate("rule_test") },
+                            )
                         }
                     }
                     composable("rule_test") {
                         PageBackgroundContainer(settings.globalBackground) {
-                        RuleTestScreen(
-                            viewModel = viewModel,
-                            onBack = { navController.popBackStack() },
-                        )
+                            RuleTestScreen(
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                            )
                         }
                     }
                 }
@@ -366,7 +382,7 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                     )
                 }
             }
-      }
+        }
     }
 }
 
@@ -383,80 +399,72 @@ private fun isTopLevelSwitch(from: String?, to: String?): Boolean {
 @Composable
 private fun MainTabScaffold(
     currentRoute: String,
-    barActive: Boolean,
     onSelectTab: (String) -> Unit,
     content: @Composable () -> Unit,
 ) {
     Scaffold(
         bottomBar = {
-            // 外层 Box 负责底部间距和水平居中
+            // 悬浮玻璃胶囊底栏：左右与底部留边距，内容从其下方透出
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp),
+                    .padding(start = 24.dp, end = 24.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                // 悬浮圆角导航栏本体
-                Surface(
+                GlassSurface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(25.dp), // 大圆角，接近胶囊
-                    color = if (barActive) {
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
-                    tonalElevation = 0.dp,
-                    shadowElevation = 6.dp, // 悬浮感
+                        .height(55.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         bottomTabs.forEach { tab ->
                             val selected = currentRoute == tab.route
-                            // 单个 Tab 项：图标 + 文字，选中态用胶囊背景
-                            Surface(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(24.dp))
-                                    .clickable {
-                                        if (!selected) onSelectTab(tab.route)
-                                    },
-                                shape = RoundedCornerShape(24.dp),
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                            val highlight by animateColorAsState(
+                                targetValue = if (selected) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                                 } else {
                                     Color.Transparent
                                 },
+                                animationSpec = tween(220),
+                                label = "tabHighlight",
+                            )
+                            val contentColor by animateColorAsState(
+                                targetValue = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                animationSpec = tween(220),
+                                label = "tabContent",
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(percent = 50))
+                                    .background(highlight)
+                                    .clickable { if (!selected) onSelectTab(tab.route) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-//                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = tab.icon,
-                                        contentDescription = tab.label,
-                                        tint = if (selected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                    Text(
-                                        text = tab.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                }
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = contentColor,
+                                )
                             }
                         }
                     }
@@ -465,6 +473,7 @@ private fun MainTabScaffold(
         },
         contentWindowInsets = WindowInsets(0),
     ) { innerPadding ->
+        @Suppress("UNUSED_PARAMETER")
         Box(modifier = Modifier.fillMaxSize()) {
             content()
         }
@@ -472,46 +481,3 @@ private fun MainTabScaffold(
 }
 
 
-//
-//@Composable
-//private fun MainTabScaffold(
-//    currentRoute: String,
-//    barActive: Boolean,
-//    onSelectTab: (String) -> Unit,
-//    content: @Composable () -> Unit,
-//) {
-//    Scaffold(
-//        bottomBar = {
-//            NavigationBar(
-//                containerColor = if (barActive) {
-//                    MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
-//                } else {
-//                    MaterialTheme.colorScheme.surface
-//                },
-//            ) {
-//                bottomTabs.forEach { tab ->
-//                    val selected = currentRoute == tab.route
-//                    NavigationBarItem(
-//                        selected = selected,
-//                        onClick = {
-//                            if (!selected) {
-//                                onSelectTab(tab.route)
-//                            }
-//                        },
-//                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-//                        label = { Text(tab.label) },
-//                    )
-//                }
-//            }
-//        },
-//        contentWindowInsets = WindowInsets(0),
-//        ) { innerPadding ->
-//        // 只让出底部导航栏高度；顶部状态栏仍由各页面自己的 statusBarsPadding 处理
-//        Box(
-//            modifier = Modifier
-//                .fillMaxSize()
-//        ) {
-//            content()
-//        }
-//    }
-//}
