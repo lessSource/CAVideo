@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,10 +35,12 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,9 +69,11 @@ import com.account.cavideo.ui.screens.mine.RecordScreen
 import com.account.cavideo.ui.screens.rules.RuleManagerScreen
 import com.account.cavideo.ui.screens.rules.RuleTestScreen
 import com.account.cavideo.ui.screens.search.SearchScreen
+import com.account.cavideo.tvbox.ui.TvboxRoot
 import com.account.cavideo.ui.screens.mine.UserProfileScreen
 import com.account.cavideo.ui.theme.CAVideoTheme
 import com.account.cavideo.ui.viewmodel.MainViewModel
+import com.account.cavideo.util.debugPrint
 
 private data class BottomTab(
     val route: String,
@@ -78,6 +83,7 @@ private data class BottomTab(
 
 private val bottomTabs = listOf(
     BottomTab("home", "发现", Icons.Rounded.Explore),
+    BottomTab("tvbox", "影视仓", Icons.Rounded.LiveTv),
     BottomTab("mine", "我的", Icons.Rounded.Person),
 )
 
@@ -103,7 +109,7 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
 
     CAVideoTheme(themeMode = settings.themeMode) {
         CompositionLocalProvider(LocalPlaceholderImageMode provides settings.placeholderImageMode) {
-            // 根容器高度固定为全屏：底部导航栏放在 home / mine 各自的路由内部，
+            // 根容器高度固定为全屏：底部导航栏放在各主 Tab 各自的路由内部，
             // 路由切换时外层不再改变内容高度，避免二级页返回时被向上挤压。
             Box(
                 modifier = Modifier
@@ -256,6 +262,25 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                             }
                         }
                     }
+                    composable("tvbox") {
+                        // 影视仓接入点：子页隐藏底栏，避免挡住播放进度条
+                        var tvboxShowBottomBar by remember { mutableStateOf(true) }
+                        MainTabScaffold(
+                            currentRoute = "tvbox",
+                            showBottomBar = tvboxShowBottomBar,
+                            onSelectTab = { route ->
+                                navController.navigate(route) {
+                                    popUpTo("home") { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                        ) {
+                            PageBackgroundContainer(settings.globalBackground) {
+                                TvboxRoot(onShowBottomBar = { tvboxShowBottomBar = it })
+                            }
+                        }
+                    }
                     composable("search") {
                         PageBackgroundContainer(settings.backgroundFor(BackgroundPage.SEARCH)) {
                             SearchScreen(
@@ -263,8 +288,10 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                                 onBack = { navController.popBackStack() },
                                 onOpenRuleManager = { navController.navigate("rules") },
                                 onOpenDetail = { item ->
+                                    debugPrint("item")
+                                    debugPrint(item)
                                     viewModel.openVideoDetail(item)
-                                    navController.navigate("detail")
+//                                    navController.navigate("detail")
                                 },
                             )
                         }
@@ -402,24 +429,26 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
     }
 }
 
-private val topLevelRoutes = setOf("home", "mine")
+private val topLevelRoutes = setOf("home", "tvbox", "mine")
 
 private fun isTopLevelSwitch(from: String?, to: String?): Boolean {
     return from in topLevelRoutes && to in topLevelRoutes
 }
 
 /**
- * 主 Tab（home / mine）内部的脚手架：底部导航栏随该路由一起参与切换动画，
+ * 主 Tab（home / tvbox / mine）内部的脚手架：底部导航栏随该路由一起参与切换动画，
  * 不会影响外层 NavHost 容器的高度。
  */
 @Composable
 private fun MainTabScaffold(
     currentRoute: String,
     onSelectTab: (String) -> Unit,
+    showBottomBar: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     Scaffold(
         bottomBar = {
+            if (!showBottomBar) return@Scaffold
             // 悬浮玻璃胶囊底栏：左右与底部留边距，内容从其下方透出
             Box(
                 modifier = Modifier

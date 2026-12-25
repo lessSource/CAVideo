@@ -235,20 +235,35 @@ data class SiteListFilter(
 }
 
 enum class ListLayoutType {
-    PORTRAIT_GRID,
-    LANDSCAPE_GRID,
-    FEATURED_GRID,
-    DETAIL_LIST;
+    /** 用户列表：网格，每行三格 */
+    USER_GRID,
+
+    /** 视频列表：网格，一列 */
+    VIDEO_GRID_1,
+
+    /** 视频列表：网格，两列 */
+    VIDEO_GRID_2,
+
+    /** 单列图文列表 */
+    VIDEO_LIST_SINGLE;
 
     companion object {
         fun fromKey(raw: String?, mode: AppRuleMode): ListLayoutType {
             val key = raw?.trim()?.lowercase().orEmpty()
             return when (key) {
-                "portrait", "portrait_grid", "video" -> PORTRAIT_GRID
-                "landscape", "landscape_grid", "browse" -> LANDSCAPE_GRID
-                "featured", "featured_grid", "hero" -> FEATURED_GRID
-                "detail", "detail_list", "list" -> DETAIL_LIST
-                else -> if (mode == AppRuleMode.BROWSE) LANDSCAPE_GRID else PORTRAIT_GRID
+                // 新命名
+                "user_grid", "user" -> USER_GRID
+                "video_grid_1", "video_1" -> VIDEO_GRID_1
+                "video_grid_2", "video_2" -> VIDEO_GRID_2
+                "video_list_single", "video_single", "detail_list", "list" -> VIDEO_LIST_SINGLE
+
+                // 旧命名兼容（历史配置/旧前端）
+                "portrait_grid", "portrait", "video" -> VIDEO_GRID_2   // 旧竖版 3 列 → 现两列（按需调整）
+                "landscape_grid", "landscape", "browse" -> VIDEO_GRID_2
+                "featured_grid", "featured", "hero" -> VIDEO_GRID_1
+
+                // 兜底：BROWSE 默认两列，其余默认一列（按你的业务调整）
+                else -> if (mode == AppRuleMode.BROWSE) VIDEO_GRID_2 else VIDEO_GRID_1
             }
         }
     }
@@ -282,7 +297,10 @@ data class SiteEndpoint(
     }
 
     companion object {
-        fun fromJson(obj: JSONObject, rules: Map<String, SharedParseRule> = emptyMap()): SiteEndpoint {
+        fun fromJson(
+            obj: JSONObject,
+            rules: Map<String, SharedParseRule> = emptyMap()
+        ): SiteEndpoint {
             val ruleKey = obj.optString("ruleKey", "").trim()
             val parse = resolveParse(ruleKey, obj.optJSONObject("parse"), rules, "端点")
             return SiteEndpoint(
@@ -344,7 +362,10 @@ data class SiteListEndpoint(
     }
 
     companion object {
-        fun fromJson(obj: JSONObject, rules: Map<String, SharedParseRule> = emptyMap()): SiteListEndpoint? {
+        fun fromJson(
+            obj: JSONObject,
+            rules: Map<String, SharedParseRule> = emptyMap()
+        ): SiteListEndpoint? {
             val key = obj.optString("key", "").trim()
             if (key.isBlank()) return null
             val ruleKey = obj.optString("ruleKey", "").trim()
@@ -388,7 +409,10 @@ data class SiteSource(
 
     fun isListTargetAvailable(target: String): Boolean = when {
         target.startsWith("list:") -> list(target.removePrefix("list:")) != null
-        target == "category" -> hasEndpoint(SiteEndpointType.CATEGORY) || hasEndpoint(SiteEndpointType.HOME)
+        target == "category" -> hasEndpoint(SiteEndpointType.CATEGORY) || hasEndpoint(
+            SiteEndpointType.HOME
+        )
+
         else -> hasEndpoint(SiteEndpointType.SEARCH)
     }
 
@@ -415,7 +439,8 @@ data class SiteSource(
         val out = linkedMapOf<String, SharedParseRule>()
         fun put(ruleKey: String, parse: SiteParse, fallbackName: String) {
             val key = ruleKey.ifBlank { return }
-            if (key !in out) out[key] = SharedParseRule(key = key, name = fallbackName, parse = parse)
+            if (key !in out) out[key] =
+                SharedParseRule(key = key, name = fallbackName, parse = parse)
         }
         endpoints.forEach { (type, ep) -> put(ep.ruleKey, ep.parse, type.label) }
         lists.forEach { list -> put(list.ruleKey, list.parse, list.title) }
@@ -440,13 +465,21 @@ data class SiteSource(
         }
         if (filterGroups.isNotEmpty()) {
             val groupsObj = JSONObject()
-            filterGroups.forEach { (key, group) -> groupsObj.put(key, JSONArray(group.map { it.toJson() })) }
+            filterGroups.forEach { (key, group) ->
+                groupsObj.put(
+                    key,
+                    JSONArray(group.map { it.toJson() })
+                )
+            }
             put("filterGroups", groupsObj)
         }
     }
 
     companion object {
-        fun fromJson(obj: JSONObject, rules: Map<String, SharedParseRule> = emptyMap()): SiteSource {
+        fun fromJson(
+            obj: JSONObject,
+            rules: Map<String, SharedParseRule> = emptyMap()
+        ): SiteSource {
             val rawName = obj.optString("name", "").trim()
             val rawId = obj.optString("id", "").trim()
             val id = rawId.ifBlank { rawName.ifBlank { UUID.randomUUID().toString() } }
@@ -488,7 +521,8 @@ data class SiteSource(
             name: String,
             baseUrl: String,
             mode: AppRuleMode = AppRuleMode.VIDEO,
-            id: String = name.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_").ifBlank { UUID.randomUUID().toString() },
+            id: String = name.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_")
+                .ifBlank { UUID.randomUUID().toString() },
         ): SiteSource {
             val cleanBase = baseUrl.trim().let { if (it.endsWith("/")) it else "$it/" }
             val parse = SiteParse(type = SiteParseType.MACCMS)
@@ -501,23 +535,43 @@ data class SiteSource(
                 enabled = true,
                 endpoints = linkedMapOf(
                     SiteEndpointType.HOME to SiteEndpoint(
-                        request = SiteRequest(path = "", query = linkedMapOf("ac" to "videolist", "pg" to "\${page}")),
+                        request = SiteRequest(
+                            path = "",
+                            query = linkedMapOf("ac" to "videolist", "pg" to "\${page}")
+                        ),
                         ruleKey = ruleKey,
                         parse = parse,
                     ),
                     SiteEndpointType.CATEGORY to SiteEndpoint(
-                        request = SiteRequest(path = "", query = linkedMapOf("ac" to "videolist", "t" to "\${type}", "pg" to "\${page}")),
+                        request = SiteRequest(
+                            path = "",
+                            query = linkedMapOf(
+                                "ac" to "videolist",
+                                "t" to "\${type}",
+                                "pg" to "\${page}"
+                            )
+                        ),
                         ruleKey = ruleKey,
                         parse = parse,
                     ),
                     SiteEndpointType.SEARCH to SiteEndpoint(
-                        request = SiteRequest(path = "", query = linkedMapOf("ac" to "videolist", "wd" to "\${keyword}", "pg" to "\${page}")),
+                        request = SiteRequest(
+                            path = "",
+                            query = linkedMapOf(
+                                "ac" to "videolist",
+                                "wd" to "\${keyword}",
+                                "pg" to "\${page}"
+                            )
+                        ),
                         ruleKey = ruleKey,
                         parse = parse,
                         searchable = true,
                     ),
                     SiteEndpointType.DETAIL to SiteEndpoint(
-                        request = SiteRequest(path = "", query = linkedMapOf("ac" to "detail", "ids" to "\${id}")),
+                        request = SiteRequest(
+                            path = "",
+                            query = linkedMapOf("ac" to "detail", "ids" to "\${id}")
+                        ),
                         ruleKey = ruleKey,
                         parse = parse,
                     ),
@@ -531,7 +585,8 @@ data class SiteSource(
             baseUrl: String,
             jsonConfig: JsonParseConfig,
             mode: AppRuleMode = AppRuleMode.VIDEO,
-            id: String = name.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_").ifBlank { UUID.randomUUID().toString() },
+            id: String = name.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_")
+                .ifBlank { UUID.randomUUID().toString() },
         ): SiteSource {
             val parse = SiteParse(type = SiteParseType.JSON, json = jsonConfig)
             val ruleKey = "json-$id"
@@ -542,10 +597,21 @@ data class SiteSource(
                 mode = mode,
                 enabled = true,
                 endpoints = linkedMapOf(
-                    SiteEndpointType.HOME to SiteEndpoint(request = SiteRequest(path = ""), ruleKey = ruleKey, parse = parse),
-                    SiteEndpointType.CATEGORY to SiteEndpoint(request = SiteRequest(path = ""), ruleKey = ruleKey, parse = parse),
+                    SiteEndpointType.HOME to SiteEndpoint(
+                        request = SiteRequest(path = ""),
+                        ruleKey = ruleKey,
+                        parse = parse
+                    ),
+                    SiteEndpointType.CATEGORY to SiteEndpoint(
+                        request = SiteRequest(path = ""),
+                        ruleKey = ruleKey,
+                        parse = parse
+                    ),
                     SiteEndpointType.SEARCH to SiteEndpoint(
-                        request = SiteRequest(path = "", query = linkedMapOf("wd" to "\${keyword}", "pg" to "\${page}")),
+                        request = SiteRequest(
+                            path = "",
+                            query = linkedMapOf("wd" to "\${keyword}", "pg" to "\${page}")
+                        ),
                         ruleKey = ruleKey,
                         parse = parse,
                         searchable = true,
@@ -596,6 +662,7 @@ data class SiteSourceBundle(
                         }
                     }
                 }
+
                 text.startsWith("{") -> {
                     val root = JSONObject(text)
                     val version = root.optInt("version", 0)
@@ -606,17 +673,21 @@ data class SiteSourceBundle(
                             require(version == 0 || version == 2) { "仅支持站点源 v2 格式（version: 2）" }
                             buildList {
                                 for (i in 0 until arr.length()) {
-                                    arr.optJSONObject(i)?.let { add(SiteSource.fromJson(it, rules)) }
+                                    arr.optJSONObject(i)
+                                        ?.let { add(SiteSource.fromJson(it, rules)) }
                                 }
                             }
                         }
+
                         root.has("endpoints") || root.has("lists") -> {
                             require(version == 0 || version == 2) { "仅支持站点源 v2 格式（version: 2）" }
                             listOf(SiteSource.fromJson(root, rules))
                         }
+
                         else -> throw IllegalArgumentException("不是有效的站点源 v2 JSON（缺少 sources 或 endpoints）")
                     }
                 }
+
                 else -> throw IllegalArgumentException("不是有效的 JSON 格式")
             }.also {
                 require(it.isNotEmpty()) { "未解析到任何站点源" }
@@ -663,6 +734,7 @@ private fun parseFilterOptions(arr: JSONArray?): List<VideoHomeFilterOption> {
                     val name = item.optString("name", "").trim().ifBlank { id }
                     if (id.isNotBlank()) add(VideoHomeFilterOption(id = id, name = name))
                 }
+
                 is String -> {
                     val id = item.trim()
                     if (id.isNotBlank()) add(VideoHomeFilterOption(id = id, name = id))

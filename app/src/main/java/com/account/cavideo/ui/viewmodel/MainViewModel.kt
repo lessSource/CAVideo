@@ -23,6 +23,7 @@ import com.account.cavideo.data.engine.JsHtmlRenderer
 import com.account.cavideo.data.engine.RuleMapper
 import com.account.cavideo.data.engine.RuleUploadServer
 import com.account.cavideo.data.engine.SiteExecutor
+import com.account.cavideo.data.engine.SiteRequestBuilder
 import com.account.cavideo.data.engine.VideoHomeParser
 import com.account.cavideo.data.engine.WebParserEngine
 import com.account.cavideo.data.model.ActorItem
@@ -42,7 +43,10 @@ import com.account.cavideo.data.model.SiteEndpointType
 import com.account.cavideo.data.model.SiteSource
 import com.account.cavideo.data.model.SiteSourceBundle
 import com.account.cavideo.data.model.resolveCategoryFilters
+import com.account.cavideo.data.model.VideoHomeCategory
 import com.account.cavideo.data.model.VideoHomeCategoryState
+import com.account.cavideo.data.model.VideoHomeFilterConfig
+import com.account.cavideo.data.model.VideoHomeFilterOption
 import com.account.cavideo.data.model.VideoHomeData
 import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.data.model.WatchHistoryItem
@@ -615,6 +619,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _searchState.update { st ->
             val next = st.selectedFilters.toMutableMap()
             if (optionId.isBlank()) next.remove(key) else next[key] = optionId
+            if (key == HOME_CATEGORY_KEY) {
+                // 切换首页分类：换用该分类的地址与筛选组
+                val kept = next.filterKeys { it == HOME_CATEGORY_KEY }
+                return@update st.copy(selectedFilters = kept, categoryName = optionId, categoryTypeId = "", overrideUrl = "")
+            }
             // 列表筛选里切换了分类维度：以新选的分类为准
             val mapKeys = resolveSearchEndpoint(st)?.categoryFilterMap?.keys.orEmpty()
             val base = if (key.lowercase() in setOf("type", "t", "tid", "category", "cid", "cat") || optionId in mapKeys) {
@@ -635,12 +644,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadSearchPage(page = 1, append = false)
     }
 
-    /** 当前列表按分类解析出的筛选组 */
+    /** 当前列表按分类解析出的筛选组；分类列表没有自带筛选时，使用站点首页的分类筛选配置 */
     fun resolvedListFilters(state: SearchUiState = _searchState.value): List<SiteListFilter> {
         val source = _sources.value.firstOrNull { it.id == state.searchSourceId } ?: return emptyList()
         val ep = resolveSearchEndpoint(state) ?: return emptyList()
         val (id, name) = currentCategoryIdentity(state, ep)
-        return resolveCategoryFilters(source, ep, id, name)
+        val own = resolveCategoryFilters(source, ep, id, name)
+        if (own.isNotEmpty() || !usesHomeFilters(state, source, ep)) return own
+        val configs = source.filters.filter { it.hasOptions }
+        val current = homeFilterConfig(state, source) ?: return own
+        val groups = current.groups.filter { it.options.isNotEmpty() }
+            .map { SiteListFilter(key = it.paramKey, name = it.paramKey, options = it.options) }
+        if (configs.size <= 1) return groups
+        val categoryRow = SiteListFilter(
+            key = HOME_CATEGORY_KEY,
+            name = "分类",
+            options = configs.map { VideoHomeFilterOption(id = it.key, name = it.key) },
+        )
+        return listOf(categoryRow) + groups
+    }
+
+    private fun usesHomeFilters(state: SearchUiState, source: SiteSource, ep: SiteEndpoint): Boolean =
+        effectiveListTarget(state) == "category" && ep.filters.isEmpty() && source.filters.any { it.hasOptions }
+
+    private fun homeFilterConfig(state: SearchUiState, source: SiteSource): VideoHomeFilterConfig? {
+        val configs = source.filters.filter { it.hasOptions }
+        val name = state.selectedFilters[HOME_CATEGORY_KEY]?.takeIf { it.isNotBlank() } ?: state.categoryName
+        return configs.firstOrNull { it.key.equals(name.trim(), ignoreCase = true) } ?: configs.firstOrNull()
     }
 
     /** 当前分类：优先 categoryTypeId，其次已选筛选里的分类维度，最后分类名称 */
@@ -711,9 +741,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun executeSearch(keywordOverride: String? = null) {
         val st = _searchState.value
         val ep = resolveSearchEndpoint(st)
-        val needsKeyword = ep?.effectiveSearchable(st.listTarget == "search") == true
+        val needsKeyword = ep?.effectiveSearchable(effectiveListTarget(st) == "search") == true
         val kw = (keywordOverride ?: st.query).trim()
-        if (needsKeyword && kw.isBlank()) {
+        if (needsKeyword && kw.isBlank() && st.listTarget == "search") {
             showToast("请输入搜索关键词")
             return
         }
@@ -742,18 +772,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val st = _searchState.value
         if (st.searchAllSources) return
         val ep = resolveSearchEndpoint(st) ?: return
-        val searchable = ep.effectiveSearchable(st.listTarget == "search")
-        if (!searchable) loadSearchPage(page = 1, append = false)
+//        val searchable = ep.effectiveSearchable(effectiveListTarget(st) == "search")
+        if (st.listTarget != "search") loadSearchPage(page = 1, append = false)
+    }
+
+    /** 当前站点实际使用的列表目标：记录的目标在该站点不存在时（如没有搜索的站点仍记着 search），改用站点可用的目标 */
+    fun effectiveListTarget(state: SearchUiState = _searchState.value): String {
+        if (state.searchAllSources && !state.fixedMode) return "search"
+        val source = _sources.value.firstOrNull { it.id == state.searchSourceId } ?: return state.listTarget
+        return source.preferredListTarget(state.listTarget)
     }
 
     fun resolveSearchEndpoint(state: SearchUiState = _searchState.value): SiteEndpoint? {
         val source = if (state.searchAllSources) null
         else _sources.value.firstOrNull { it.id == state.searchSourceId }
         if (source == null) return null
+        val target = source.preferredListTarget(state.listTarget)
         return when {
-            state.listTarget.startsWith("list:") ->
-                source.list(state.listTarget.removePrefix("list:"))?.asEndpoint()
-            state.listTarget == "category" ->
+            target.startsWith("list:") ->
+                source.list(target.removePrefix("list:"))?.asEndpoint()
+            target == "category" ->
                 source.endpoint(SiteEndpointType.CATEGORY) ?: source.endpoint(SiteEndpointType.HOME)
             else -> source.endpoint(SiteEndpointType.SEARCH)
         }
@@ -841,10 +879,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             val params = buildListParams(state, endpoint)
-            val override = state.overrideUrl.takeIf { it.isNotBlank() }
+            var requestEndpoint = endpoint
+            var override = state.overrideUrl.takeIf { it.isNotBlank() }
+            // 分类列表没有首页带来的地址时，按站点首页筛选配置生成分类地址，否则只能请求到分类端点本身
+            if (override == null && usesHomeFilters(state, source, endpoint)) {
+                val cfg = homeFilterConfig(state, source)
+                if (cfg != null) {
+                    override = VideoHomeParser.buildFilterUrl(
+                        baseUrl = source.baseUrl,
+                        category = VideoHomeCategory(name = cfg.key, url = cfg.defaultUrl),
+                        filterConfig = cfg,
+                        selectedFilters = state.selectedFilters - HOME_CATEGORY_KEY,
+                        page = page,
+                    ).takeIf { it.isNotBlank() }
+                }
+            }
+            val sortCfg = endpoint.sort
+            if (sortCfg != null) {
+                val key = sortCfg.param.ifBlank { "sort" }
+                val id = params[key]
+                if (!id.isNullOrBlank()) {
+                    val applied = SiteRequestBuilder.withParam(requestEndpoint, override, key, id)
+                    requestEndpoint = applied.first
+                    override = applied.second
+                }
+            }
             val result = SiteExecutor.fetchConfiguredList(
                 source = source,
-                endpoint = endpoint,
+                endpoint = requestEndpoint,
                 params = params,
                 overrideUrl = override,
                 page = page,
@@ -1729,6 +1791,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private val PAGE_PLACEHOLDER = Regex("""[$]?[{](page|pg)[}]""")
+        /** 搜索页分类列表里选择首页分类的筛选键，不作为请求参数 */
+        const val HOME_CATEGORY_KEY = "__category"
         const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
         const val LOCAL_NETWORK_DENIED_STATUS =
             "上传失败：CAVideo 没有「本地网络」权限，电脑无法访问手机上的上传页。请点「去设置」允许「本地网络」，返回后会自动重试"

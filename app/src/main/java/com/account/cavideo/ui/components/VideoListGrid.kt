@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.account.cavideo.data.model.ListLayoutType
 import com.account.cavideo.data.model.VideoItem
+import com.account.cavideo.util.debugPrint
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
@@ -39,7 +40,7 @@ fun VideoListGrid(
     listState: LazyListState = rememberLazyListState(),
 ) {
     when (layout) {
-        ListLayoutType.DETAIL_LIST -> {
+        ListLayoutType.VIDEO_LIST_SINGLE -> {
             if (onLoadMore != null) {
                 LaunchedEffect(listState, items.size) {
                     snapshotFlow {
@@ -67,16 +68,23 @@ fun VideoListGrid(
         }
         else -> {
             val columns = when (layout) {
-                ListLayoutType.PORTRAIT_GRID -> 3
-                ListLayoutType.LANDSCAPE_GRID -> 2
-                ListLayoutType.FEATURED_GRID -> 2
-                ListLayoutType.DETAIL_LIST -> 1
+                ListLayoutType.USER_GRID -> 3
+                ListLayoutType.VIDEO_GRID_1 -> 1
+                ListLayoutType.VIDEO_GRID_2 -> 2
+                ListLayoutType.VIDEO_LIST_SINGLE -> 1
             }
-            val videoLayout = layout == ListLayoutType.PORTRAIT_GRID
+            debugPrint("layout")
+            debugPrint(layout)
+            val videoLayout = layout == ListLayoutType.VIDEO_GRID_2
             val aspect = when (layout) {
-                ListLayoutType.PORTRAIT_GRID -> 3f / 4f
-                ListLayoutType.FEATURED_GRID -> 16f / 9f
-                else -> 16f / 9f
+                // 竖向海报 / 竖版网格：3:4
+                ListLayoutType.VIDEO_GRID_2 -> 3f / 4f
+                // 用户网格（每行三格）：按你的卡片比例，示例给 3:4；若用户头像是方形/圆形，改 1f
+                ListLayoutType.USER_GRID -> 3f / 4f
+                // 视频一列：横图 16:9 或 4:3，按卡片设计定
+                ListLayoutType.VIDEO_GRID_1 -> 4f / 3f
+                // 单列图文走 LazyColumn 分支，这里其实用不到；给个兜底
+                ListLayoutType.VIDEO_LIST_SINGLE -> 4f / 3f
             }
             if (onLoadMore != null) {
                 LaunchedEffect(gridState, items.size) {
@@ -101,7 +109,7 @@ fun VideoListGrid(
                     items = items,
                     key = { itemKey(it) },
                 ) { item ->
-                    if (layout == ListLayoutType.FEATURED_GRID) {
+                    if (layout == ListLayoutType.USER_GRID) {
                         HeroVideoCard(item = item, onClick = { onOpenDetail(item) })
                     } else {
                         PosterVideoCard(

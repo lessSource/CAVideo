@@ -122,7 +122,8 @@ fun HomeScreen(
             }
 
             homeState.isLoading && homeState.items.isEmpty() && homeState.videoHome == null -> {
-                ShimmerVideoGrid(columns = columns)
+                val aspectRatio = if (columns > 1) 3f / 4f else 4f / 3f
+                ShimmerVideoGrid(columns = columns, aspectRatio = aspectRatio)
             }
 
             homeState.error != null && homeState.items.isEmpty() && homeState.videoHome == null -> {

@@ -123,6 +123,52 @@ object SiteRequestBuilder {
         )
     }
 
+    /**
+     * 把参数写进请求：模板（路径 / query / body / 覆盖地址）里已有 ${key} 占位符时交给变量替换；
+     * 否则覆盖已有的同名固定参数（如 query 里写死的 sort=popular），都没有时按请求方式追加到 query 或表单 body。
+     */
+    fun withParam(
+        endpoint: SiteEndpoint,
+        overrideUrl: String?,
+        key: String,
+        value: String,
+    ): Pair<SiteEndpoint, String?> {
+        val req = endpoint.request
+        val placeholder = Regex("""\$?\{""" + Regex.escape(key) + """\}""")
+        val templates = listOf(req.path, req.rawBody, overrideUrl.orEmpty()) + req.query.values + req.body.values
+        if (templates.any { placeholder.containsMatchIn(it) }) return endpoint to overrideUrl
+
+        fun replaceInUrl(url: String): String? {
+            val q = url.indexOf('?')
+            if (q < 0) return null
+            var found = false
+            val query = url.substring(q + 1).split('&').joinToString("&") { part ->
+                if (part.substringBefore('=') == key) {
+                    found = true
+                    "$key=$value"
+                } else part
+            }
+            return if (found) url.substring(0, q + 1) + query else null
+        }
+
+        if (!overrideUrl.isNullOrBlank()) {
+            replaceInUrl(overrideUrl)?.let { return endpoint to it }
+        }
+        if (req.query.containsKey(key)) {
+            return endpoint.copy(request = req.copy(query = req.query + (key to value))) to overrideUrl
+        }
+        if (req.body.containsKey(key)) {
+            return endpoint.copy(request = req.copy(body = req.body + (key to value))) to overrideUrl
+        }
+        val post = req.method.equals("POST", ignoreCase = true)
+        val next = if (post && req.rawBody.isBlank()) {
+            req.copy(body = req.body + (key to value))
+        } else {
+            req.copy(query = req.query + (key to value))
+        }
+        return endpoint.copy(request = next) to overrideUrl
+    }
+
     /** 未提供的变量按空值处理；路径占位与 MacCMS 横杠保持原样，查询串中变空的参数由 dropEmptyPlaceholderQuery 去掉 */
     private fun clearUnresolved(raw: String, unresolved: Regex): String {
         val q = raw.indexOf('?')

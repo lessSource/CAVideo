@@ -30,6 +30,18 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    sourceSets {
+        getByName("main") {
+            java.directories.add("src/tvbox/java")
+            kotlin.directories.add("src/tvbox/java")
+            res.directories.add("src/tvbox/res")
+        }
+        getByName("test") {
+            java.directories.add("src/tvbox/test/java")
+            kotlin.directories.add("src/tvbox/test/java")
+            resources.directories.add("src/tvbox/test/resources")
+        }
+    }
     buildFeatures {
         compose = true
     }

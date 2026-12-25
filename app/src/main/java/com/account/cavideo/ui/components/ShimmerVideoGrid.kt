@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ShimmerVideoGrid(
     columns: Int = 2,
+    count: Int = 6,
+    aspectRatio: Float = 4f / 3f,
     modifier: Modifier = Modifier,
 ) {
     val transition = rememberInfiniteTransition(label = "shimmer")
@@ -45,12 +47,12 @@ fun ShimmerVideoGrid(
     )
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier,
         contentPadding = PaddingValues(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        items(6) {
+        items(count) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -61,7 +63,7 @@ fun ShimmerVideoGrid(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(if (columns == 2) 3f / 4f else 4f / 3f)
+                        .aspectRatio(aspectRatio)
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha))
                 )
                 Spacer(Modifier.height(10.dp))
