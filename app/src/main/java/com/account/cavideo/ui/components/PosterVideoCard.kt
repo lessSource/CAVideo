@@ -51,7 +51,7 @@ fun PosterVideoCard(
     item: VideoItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    aspectRatio: Float = 16f / 9f,
+    aspectRatio: Float = 4f / 3f,
     progress: Float? = null,
     onDelete: (() -> Unit)? = null,
     videoLayout: Boolean = false,
@@ -80,7 +80,7 @@ fun PosterVideoCard(
                 .clip(RoundedCornerShape(6.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
-            val fixedRatio = if (videoLayout) 3f / 4f else aspectRatio
+            val fixedRatio = if (portraitPlaceholder) 3f / 4f else aspectRatio
             val imageModifier = Modifier
                 .fillMaxWidth()
                 .then(if (videoLayout) Modifier.aspectRatio(fixedRatio) else Modifier)

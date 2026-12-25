@@ -56,7 +56,7 @@ object WebParserHttpClient {
         val reqBuilder = Request.Builder()
             .url(rawUrl)
             .header("User-Agent", effectiveUa)
-            .header("Accept", "application/json,text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.1")
             .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 
         built.headers.forEach { (k, v) ->

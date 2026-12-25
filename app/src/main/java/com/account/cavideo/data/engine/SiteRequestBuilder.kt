@@ -26,6 +26,9 @@ data class BuiltSiteRequest(
  */
 object SiteRequestBuilder {
 
+    /** 需要 JSON 响应时补上的 Accept；默认网页 Accept（与 WorkBench 一致）由 WebParserHttpClient 发送 */
+    const val ACCEPT_JSON = "application/json,text/plain,*/*;q=0.8"
+
     private val templateVarRegex = Regex("""\$?\{([a-zA-Z0-9_]+)\}""")
 
     fun build(
@@ -87,6 +90,15 @@ object SiteRequestBuilder {
         val headers = linkedMapOf<String, String>()
         source.headers.forEach { (k, v) -> if (k.isNotBlank()) headers[k.trim()] = substitute(v) }
         req.headers.forEach { (k, v) -> if (k.isNotBlank()) headers[k.trim()] = substitute(v) }
+        // 未显式写 Accept 时：accept 为 json，或未指定且解析类型是 JSON / MacCMS，则请求 JSON 响应
+        if (headers.keys.none { it.equals("Accept", ignoreCase = true) }) {
+            val wantsJson = when (req.accept) {
+                "json" -> true
+                "html" -> false
+                else -> endpoint.parse.type != SiteParseType.HTML
+            }
+            if (wantsJson) headers["Accept"] = ACCEPT_JSON
+        }
 
         // 未提供的变量按空值处理；查询串里因此变空的参数随后去掉，路径占位与 MacCMS 横杠保持原样
         var finalUrl = collapsePathSlashes(dropEmptyPlaceholderQuery(

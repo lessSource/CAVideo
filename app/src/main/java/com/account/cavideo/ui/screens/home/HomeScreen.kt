@@ -210,6 +210,7 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(homeState.items, key = { it.id }) { item ->
+                            debugPrint(columns)
                             PosterVideoCard(item = item, onClick = { onOpenDetail(item) }, videoLayout = videoLayout, portraitPlaceholder = columns > 1)
                         }
                         if (homeState.isLoadingMore || !homeState.canLoadMore) {

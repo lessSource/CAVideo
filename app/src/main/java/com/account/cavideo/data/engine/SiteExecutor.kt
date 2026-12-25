@@ -11,6 +11,7 @@ import com.account.cavideo.data.model.VideoDetail
 import com.account.cavideo.data.model.VideoHomeData
 import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.util.DebugLog
+import com.account.cavideo.util.debugPrint
 
 data class SiteTestResult(
     val ok: Boolean,
@@ -41,6 +42,8 @@ object SiteExecutor {
             ?: error("站点「${source.name}」未配置首页端点")
         val built = SiteRequestBuilder.build(source, ep, page = page, defaultUserAgent = userAgent)
         val fetch = WebParserHttpClient.fetchBuiltRequest(built)
+        debugPrint("fetch")
+        debugPrint(fetch)
         val home = when (ep.parse.type) {
             SiteParseType.MACCMS -> JsonApiParser.parseMacCmsHome(fetch.html, source, fetch.finalUrl)
             SiteParseType.JSON -> JsonApiParser.parseCustomHome(
@@ -383,8 +386,10 @@ object SiteExecutor {
         source: SiteSource,
     ): VideoHomeData {
         val tree = ep.parse.rule ?: error("HTML 首页端点缺少 parse.rule")
-        val records = WebParserEngine.parseHtml(html, tree, finalUrl).records
-        VideoHomeParser.parseFromRecords(records, finalUrl, source)?.let { return it }
+        val outcome = WebParserEngine.parseHtml(html, tree, finalUrl)
+        val records = outcome.records
+        val parsed = VideoHomeParser.parseFromRecords(records, finalUrl, source)
+        if (parsed != null) return parsed
         // 兜底：若首页规则解析出的是平铺列表，则作为 hot 展示
         val items = records.mapNotNull { RuleMapper.mapRecordToVideoItem(it, source, finalUrl) }
         return VideoHomeData(

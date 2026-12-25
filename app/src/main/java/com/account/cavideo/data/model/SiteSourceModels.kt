@@ -118,6 +118,8 @@ data class SiteRequest(
     val userAgent: String = "",
     val executeJs: Boolean = false,
     val waitSeconds: Int = 10,
+    /** 期望的响应类型："json" / "html"；为空时按解析类型决定（JSON、MacCMS 用 JSON，其余用网页 HTML） */
+    val accept: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("method", method.uppercase().ifBlank { "GET" })
@@ -130,6 +132,7 @@ data class SiteRequest(
         }
         if (headers.isNotEmpty()) put("headers", JSONObject(headers))
         if (userAgent.isNotBlank()) put("userAgent", userAgent)
+        if (accept.isNotBlank()) put("accept", accept)
         if (executeJs) {
             put("executeJs", true)
             if (waitSeconds != 10) put("waitSeconds", waitSeconds)
@@ -151,6 +154,7 @@ data class SiteRequest(
                 contentType = obj.optString("contentType", "application/x-www-form-urlencoded"),
                 headers = jsonToStringMap(obj.optJSONObject("headers")),
                 userAgent = obj.optString("userAgent", "").trim(),
+                accept = obj.optString("accept", "").trim().lowercase(),
                 executeJs = obj.optBoolean("executeJs", false),
                 waitSeconds = obj.optInt("waitSeconds", 10).coerceIn(0, 60),
             )
