@@ -42,7 +42,7 @@ object SiteExecutor {
             ?: error("站点「${source.name}」未配置首页端点")
         val built = SiteRequestBuilder.build(source, ep, page = page, defaultUserAgent = userAgent)
         val fetch = WebParserHttpClient.fetchBuiltRequest(built)
-        debugPrint("fetch")
+        debugPrint("fetch1")
         debugPrint(fetch)
         val home = when (ep.parse.type) {
             SiteParseType.MACCMS -> JsonApiParser.parseMacCmsHome(fetch.html, source, fetch.finalUrl)
@@ -123,6 +123,8 @@ object SiteExecutor {
         )
         val fetch = WebParserHttpClient.fetchBuiltRequest(built)
         val items = parseListResponse(fetch.html, fetch.finalUrl, endpoint, source)
+        debugPrint(items,"parseListResponse")
+
         DebugLog.d(
             TAG,
             "${source.id}.$logLabel page=$page url=${fetch.finalUrl} status=${fetch.statusCode} " +
@@ -255,6 +257,33 @@ object SiteExecutor {
         DebugLog.e(TAG, "${source.id}.userDetail 失败: ${e.message}", e)
     }
 
+    suspend fun fetchMakerDetail(
+        source: SiteSource,
+        makerUrl: String,
+        userAgent: String = AppSettings.DEFAULT_UA,
+    ): Result<Pair<String, Map<String, Any?>>> = runCatching {
+        val ep = source.endpoint(SiteEndpointType.MAKER_DETAIL)
+            ?: error("站点「${source.name}」未配置制作商详情规则")
+        val built = SiteRequestBuilder.build(
+            source = source,
+            endpoint = ep,
+            params = mapOf("url" to makerUrl),
+            overrideUrl = makerUrl,
+            defaultUserAgent = userAgent,
+        )
+        val fetch = WebParserHttpClient.fetchBuiltRequest(built)
+        val tree = ep.parse.rule ?: error("制作商详情缺少 parse.rule")
+        val records = WebParserEngine.parseHtml(fetch.html, tree, fetch.finalUrl).records
+        val first = records.firstOrNull() ?: emptyMap()
+        DebugLog.d(
+            TAG,
+            "${source.id}.makerDetail url=${fetch.finalUrl} status=${fetch.statusCode} elapsed=${fetch.elapsedMs}ms",
+        )
+        fetch.finalUrl to first
+    }.onFailure { e ->
+        DebugLog.e(TAG, "${source.id}.makerDetail 失败: ${e.message}", e)
+    }
+
     /** 调试页直接测试任意站点 + 端点 */
     suspend fun testEndpoint(
         source: SiteSource,
@@ -354,7 +383,7 @@ object SiteExecutor {
                         mapOf("src" to info.src, "episode" to info.episode, "nextUrl" to info.nextUrl, "sources" to info.sources.size),
                     )
                 }
-                SiteEndpointType.USER_DETAIL -> {
+                SiteEndpointType.USER_DETAIL, SiteEndpointType.MAKER_DETAIL -> {
                     val tree = ep.parse.rule ?: error("演员详情端点缺少 parse.rule")
                     val records = WebParserEngine.parseHtml(fetch.html, tree, fetch.finalUrl).records
                     Triple(records.size, "解析 ${records.size} 条记录", records.firstOrNull().orEmpty())

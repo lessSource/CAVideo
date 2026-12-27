@@ -52,6 +52,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.account.cavideo.data.model.BackgroundPage
+import com.account.cavideo.data.model.ListItemKind
+import com.account.cavideo.data.model.listItemKind
+import com.account.cavideo.data.model.toActorItem
 import com.account.cavideo.ui.components.FloatingMiniPlayer
 import com.account.cavideo.ui.components.GlassSurface
 import com.account.cavideo.ui.components.LocalPlaceholderImageMode
@@ -70,6 +73,7 @@ import com.account.cavideo.ui.screens.rules.RuleManagerScreen
 import com.account.cavideo.ui.screens.rules.RuleTestScreen
 import com.account.cavideo.ui.screens.search.SearchScreen
 import com.account.cavideo.tvbox.ui.TvboxRoot
+import com.account.cavideo.ui.screens.mine.MakerProfileScreen
 import com.account.cavideo.ui.screens.mine.UserProfileScreen
 import com.account.cavideo.ui.theme.CAVideoTheme
 import com.account.cavideo.ui.viewmodel.MainViewModel
@@ -290,8 +294,20 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                                 onOpenDetail = { item ->
                                     debugPrint("item")
                                     debugPrint(item)
-                                    viewModel.openVideoDetail(item)
-//                                    navController.navigate("detail")
+                                    when (item.listItemKind) {
+                                        ListItemKind.USER -> {
+                                            viewModel.openUserProfile(item.toActorItem(), item.sourceRuleId.ifBlank { item.groupLabel })
+                                            navController.navigate(item.listItemKind.detailRoute)
+                                        }
+                                        ListItemKind.MAKER -> {
+                                            viewModel.openMakerProfile(item)
+                                            navController.navigate(item.listItemKind.detailRoute)
+                                        }
+                                        ListItemKind.VIDEO -> {
+                                            viewModel.openVideoDetail(item)
+                                            navController.navigate(item.listItemKind.detailRoute)
+                                        }
+                                    }
                                 },
                             )
                         }
@@ -318,6 +334,18 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                     composable("user_profile") {
                         PageBackgroundContainer(settings.backgroundFor(BackgroundPage.DETAIL)) {
                             UserProfileScreen(
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenDetail = { work ->
+                                    viewModel.openVideoDetail(work)
+                                    navController.navigate("detail")
+                                },
+                            )
+                        }
+                    }
+                    composable("maker_profile") {
+                        PageBackgroundContainer(settings.backgroundFor(BackgroundPage.DETAIL)) {
+                            MakerProfileScreen(
                                 viewModel = viewModel,
                                 onBack = { navController.popBackStack() },
                                 onOpenDetail = { work ->

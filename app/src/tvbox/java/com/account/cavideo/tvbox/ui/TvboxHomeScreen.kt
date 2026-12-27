@@ -91,7 +91,7 @@ fun TvboxHomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("当前资源", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+//                        Text("当前资源", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
                             hub.selectedName.ifBlank { if (hub.hasConfig) "请选择资源" else "未加载配置" },
                             style = MaterialTheme.typography.titleMedium,

@@ -19,13 +19,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.account.cavideo.data.model.ListLayoutType
+import com.account.cavideo.data.model.ListItemKind
 import com.account.cavideo.data.model.VideoItem
+import com.account.cavideo.data.model.listItemKind
 import com.account.cavideo.util.debugPrint
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
- * 可扩展列表分发器：按 [ListLayoutType] 渲染网格或单列。
- * 新增样式时只需加枚举值与对应卡片分支。
+ * 列表分发器：容器按 [ListLayoutType] 决定单列或网格列数，每一项再按自身 display（[ListItemKind]）选择卡片。
+ * 新增列表项类型时只需加枚举值与 [ListItemCard] 里的卡片分支。
  */
 @Composable
 fun VideoListGrid(
@@ -33,7 +35,12 @@ fun VideoListGrid(
     layout: ListLayoutType,
     onOpenDetail: (VideoItem) -> Unit,
     modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
+    contentPadding: PaddingValues = PaddingValues(
+        start = 16.dp,
+        end = 16.dp,
+        top = 8.dp,
+        bottom = 92.dp
+    ),
     onLoadMore: (() -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
     gridState: LazyGridState = rememberLazyGridState(),
@@ -59,13 +66,21 @@ fun VideoListGrid(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(items, key = { itemKey(it) }) { item ->
-                    DetailListCard(item = item, onClick = { onOpenDetail(item) })
+                    ListItemCard(
+                        item,
+                        layout,
+                        aspectRatio = 4f / 3f,
+                        videoLayout = false,
+                        columns = 1,
+                        onOpenDetail
+                    )
                 }
                 if (footer != null) {
                     item(key = "footer") { footer() }
                 }
             }
         }
+
         else -> {
             val columns = when (layout) {
                 ListLayoutType.USER_GRID -> 3
@@ -108,23 +123,49 @@ fun VideoListGrid(
                 items(
                     items = items,
                     key = { itemKey(it) },
-                ) { item ->
-                    if (layout == ListLayoutType.USER_GRID) {
-                        HeroVideoCard(item = item, onClick = { onOpenDetail(item) })
-                    } else {
-                        PosterVideoCard(
-                            item = item,
-                            onClick = { onOpenDetail(item) },
-                            aspectRatio = aspect,
-                            videoLayout = videoLayout,
-                            portraitPlaceholder = columns > 1,
+                    span = { item ->
+                        if (item.listItemKind == ListItemKind.MAKER) GridItemSpan(maxLineSpan) else GridItemSpan(
+                            1
                         )
-                    }
+                    },
+                ) { item ->
+                    ListItemCard(item, layout, aspect, videoLayout, columns, onOpenDetail)
                 }
                 if (footer != null) {
                     item(key = "footer", span = { GridItemSpan(columns) }) { footer() }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ListItemCard(
+    item: VideoItem,
+    layout: ListLayoutType,
+    aspectRatio: Float,
+    videoLayout: Boolean,
+    columns: Int,
+    onOpenDetail: (VideoItem) -> Unit,
+) {
+    val onClick = { onOpenDetail(item) }
+    when (item.listItemKind) {
+        ListItemKind.USER -> UserInfoCard(item = item, onClick = onClick)
+        ListItemKind.MAKER -> MakerInfoCard(
+            item = item,
+            onClick = onClick,
+            onWorkClick = { work -> onOpenDetail(work) },
+        )
+        ListItemKind.VIDEO -> when (layout) {
+            ListLayoutType.VIDEO_LIST_SINGLE -> DetailListCard(item = item, onClick = onClick)
+            ListLayoutType.USER_GRID -> HeroVideoCard(item = item, onClick = onClick)
+            else -> PosterVideoCard(
+                item = item,
+                onClick = onClick,
+                aspectRatio = aspectRatio,
+                videoLayout = videoLayout,
+                portraitPlaceholder = columns > 1,
+            )
         }
     }
 }

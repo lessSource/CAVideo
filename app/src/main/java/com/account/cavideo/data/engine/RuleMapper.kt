@@ -8,6 +8,8 @@ import com.account.cavideo.data.model.ResourceItem
 import com.account.cavideo.data.model.SiteSource
 import com.account.cavideo.data.model.VideoDetail
 import com.account.cavideo.data.model.VideoItem
+import org.json.JSONArray
+import org.json.JSONObject
 
 object RuleMapper {
 
@@ -28,13 +30,20 @@ object RuleMapper {
         if (name.isBlank() && pic.isBlank() && url.isBlank()) return null
 
         val id = (url.ifBlank { "${source.id}:$name:$pic" }).hashCode().toString()
-        val rawStrings = record.entries
-            .filter { it.value is String && (it.value as String).isNotBlank() }
-            .associate { it.key to (it.value as String).trim() }
+        val rawStrings = record.entries.mapNotNull { (key, value) ->
+            val s = when (value) {
+                is String -> value
+                is Number, is Boolean -> value.toString()
+                is Map<*, *> -> JSONObject(value).toString()
+                is List<*> -> JSONArray(value).toString()
+                else -> return@mapNotNull null
+            }
+            s.trim().takeIf { it.isNotEmpty() }?.let { key to it }
+        }.toMap()
 
         return VideoItem(
             id = id,
-            name = name.ifBlank { str("number").ifBlank { "未命名视频" } },
+            name = name.ifBlank { str("number").ifBlank { "" } },
             pic = pic,
             url = url,
             desc = str("desc"),
@@ -104,7 +113,9 @@ object RuleMapper {
                 desc = (m["desc"] as? String)?.trim().orEmpty(),
                 age = (m["age"] as? String)?.trim().orEmpty(),
                 height = (m["height"] as? String)?.trim().orEmpty(),
-                measure = (m["measure"] as? String)?.trim().orEmpty(),
+                bust = (m["bust"] as? String)?.trim().orEmpty(),
+                hip = (m["hip"] as? String)?.trim().orEmpty(),
+                waist = (m["waist"] as? String)?.trim().orEmpty(),
                 videos = (m["videos"] as? String)?.trim().orEmpty(),
             )
         }

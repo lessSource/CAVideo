@@ -88,6 +88,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val detailState: StateFlow<DetailUiState> = _detailState.asStateFlow()
 
     private val _userProfileState = MutableStateFlow(UserProfileUiState())
+    private val _makerProfileState = MutableStateFlow(MakerProfileUiState())
+    val makerProfileState: StateFlow<MakerProfileUiState> = _makerProfileState.asStateFlow()
     val userProfileState: StateFlow<UserProfileUiState> = _userProfileState.asStateFlow()
 
     private val _favorites = MutableStateFlow<List<FavoriteItem>>(emptyList())
@@ -125,6 +127,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var detailHistoryJob: Job? = null
     private var playerPageJob: Job? = null
     private var userProfileJob: Job? = null
+    private var makerProfileJob: Job? = null
 
     private var uploadServer: RuleUploadServer? = null
     private var uploadPreviousBoundNetwork: Network? = null
@@ -837,6 +840,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }.awaitAll()
                 val collected = results.flatMap { it.getOrDefault(emptyList()) }
                 val firstError = results.firstOrNull { it.isFailure }?.exceptionOrNull()?.message
+                debugPrint("results")
+                debugPrint(results)
                 val merged = if (append) {
                     val keys = _searchState.value.results.mapTo(HashSet()) { it.sourceRuleId + ":" + it.url.ifBlank { it.id } }
                     val fresh = collected.filter { it.sourceRuleId + ":" + it.url.ifBlank { it.id } !in keys }
@@ -913,6 +918,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 userAgent = ua,
                 logLabel = state.listTarget,
             )
+            debugPrint("loadSearchPage")
+
             val collected = result.getOrDefault(emptyList())
             val merged = if (append) {
                 val keys = _searchState.value.results.mapTo(HashSet()) { it.sourceRuleId + ":" + it.url.ifBlank { it.id } }
@@ -945,6 +952,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearSearchHistory() {
         _searchHistory.value = emptyList()
         viewModelScope.launch(Dispatchers.IO) { repo.saveSearchHistory(emptyList()) }
+    }
+
+    // ==================== Maker Profile ====================
+
+    fun openMakerProfile(item: VideoItem) {
+        val sourceId = item.sourceRuleId.ifBlank { item.groupLabel }
+        val source = _sources.value.firstOrNull { it.id == sourceId }
+        if (source != null) syncRuleMode(source.mode)
+        _makerProfileState.value = MakerProfileUiState(
+            item = item,
+            sourceId = sourceId,
+            name = item.name,
+            pic = item.pic,
+            desc = item.desc,
+            videos = item.rawFields["videos"] ?: item.rawFields["number"].orEmpty(),
+            lastDate = item.rawFields["lastDate"] ?: item.rawFields["time"] ?: item.date,
+            isLoading = true,
+            sourceName = source?.name.orEmpty(),
+        )
+        loadMakerProfile()
+    }
+
+    fun reloadMakerProfile() = loadMakerProfile()
+
+    private fun loadMakerProfile() {
+        val st = _makerProfileState.value
+        val item = st.item ?: return
+        val source = _sources.value.firstOrNull { it.id == st.sourceId }
+        makerProfileJob?.cancel()
+        makerProfileJob = viewModelScope.launch {
+            if (source == null || !source.hasEndpoint(SiteEndpointType.MAKER_DETAIL)) {
+                _makerProfileState.update { it.copy(isLoading = false, error = "当前站点未配置制作商详情规则") }
+                return@launch
+            }
+            if (item.url.isBlank()) {
+                _makerProfileState.update { it.copy(isLoading = false, error = "制作商链接为空") }
+                return@launch
+            }
+            SiteExecutor.fetchMakerDetail(source, item.url, _settings.value.customUserAgent).fold(
+                onSuccess = { (finalUrl, first) ->
+                    fun str(key: String): String = (first[key] as? String)?.trim().orEmpty()
+                    val rawWorks = (first["works"] as? List<*>)?.filterIsInstance<Map<String, Any?>>().orEmpty()
+                    _makerProfileState.update {
+                        it.copy(
+                            name = str("name").ifBlank { it.name },
+                            pic = WebParserEngine.resolveUrl(str("pic"), finalUrl).ifBlank { it.pic },
+                            desc = str("desc").ifBlank { it.desc },
+                            videos = str("videos").ifBlank { str("number") }.ifBlank { it.videos },
+                            lastDate = str("lastDate").ifBlank { str("time") }.ifBlank { it.lastDate },
+                            works = rawWorks.mapNotNull { RuleMapper.mapRecordToVideoItem(it, source, finalUrl) },
+                            isLoading = false,
+                            error = null,
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    _makerProfileState.update { it.copy(isLoading = false, error = e.message ?: "制作商详情加载失败") }
+                },
+            )
+        }
     }
 
     // ==================== Detail & Actor Profile ====================
@@ -1027,7 +1094,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             desc = str("desc").ifBlank { actor.desc },
                             age = str("age").ifBlank { actor.age },
                             height = str("height").ifBlank { actor.height },
-                            measure = str("measure").ifBlank { actor.measure },
+                            bust = str("bust").ifBlank { actor.height },
+                            waist = str("waist").ifBlank { actor.height },
+                            hip = str("hip").ifBlank { actor.height },
                             videos = str("videos").ifBlank { actor.videos },
                         )
                         val rawWorks = (first["works"] as? List<*>)?.filterIsInstance<Map<String, Any?>>().orEmpty()

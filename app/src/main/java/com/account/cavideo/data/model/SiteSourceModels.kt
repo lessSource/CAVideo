@@ -11,7 +11,8 @@ enum class SiteEndpointType(val key: String, val label: String) {
     SEARCH("search", "搜索"),
     DETAIL("detail", "详情"),
     PLAYER("player", "播放页"),
-    USER_DETAIL("userDetail", "演员详情");
+    USER_DETAIL("userDetail", "演员详情"),
+    MAKER_DETAIL("makerDetail", "制作商详情");
 
     companion object {
         fun fromKey(key: String?): SiteEndpointType? =
@@ -499,6 +500,16 @@ data class SiteSource(
                 val arr = obj.optJSONArray("lists") ?: return@buildList
                 for (i in 0 until arr.length()) {
                     arr.optJSONObject(i)?.let { SiteListEndpoint.fromJson(it, rules)?.let(::add) }
+                }
+            }
+            // 导出的站点源没有 makerDetail 端点；若共享规则里带了「<站点>-maker-detail」，直接作为制作商详情端点
+            if (SiteEndpointType.MAKER_DETAIL !in endpoints) {
+                val wanted = setOf("$id-maker-detail".lowercase(), "$name-maker-detail".lowercase())
+                val makerRule = rules.values.firstOrNull {
+                    it.key.lowercase() in wanted || it.name.lowercase() in wanted
+                }
+                if (makerRule != null) {
+                    endpoints[SiteEndpointType.MAKER_DETAIL] = SiteEndpoint(ruleKey = makerRule.key, parse = makerRule.parse)
                 }
             }
             val filters = VideoHomeParser.parseFilters(obj.opt("filters") ?: obj.opt("filter"))

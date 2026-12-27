@@ -76,6 +76,20 @@ data class UserProfileUiState(
     val fromSearch: Boolean = false,
 )
 
+data class MakerProfileUiState(
+    val item: VideoItem? = null,
+    val sourceId: String = "",
+    val name: String = "",
+    val pic: String = "",
+    val desc: String = "",
+    val videos: String = "",
+    val lastDate: String = "",
+    val works: List<VideoItem> = emptyList(),
+    val isLoading: Boolean = false,
+    val error: String? = null,
+    val sourceName: String = "",
+)
+
 data class DetailUiState(
     val baseItem: VideoItem? = null,
     val detail: VideoDetail? = null,

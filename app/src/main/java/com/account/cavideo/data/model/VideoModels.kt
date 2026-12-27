@@ -48,7 +48,12 @@ data class ActorItem(
     val desc: String = "",
     val age: String = "",
     val height: String = "",
-    val measure: String = "",
+    // 腰围
+    val waist: String = "",
+    // 胸围
+    val bust: String = "",
+    // 臀部
+    val hip: String = "",
     val videos: String = "",
 )
 

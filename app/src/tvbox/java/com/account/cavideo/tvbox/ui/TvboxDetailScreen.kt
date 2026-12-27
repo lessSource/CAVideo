@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.account.cavideo.ui.components.GlassSurface
 import com.account.cavideo.ui.components.pageRootBackground
+import com.account.cavideo.util.debugPrint
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -49,7 +50,6 @@ fun TvboxDetailScreen(
 ) {
     val state by viewModel.detail.collectAsState()
     val play by viewModel.play.collectAsState()
-
     LaunchedEffect(play.playUrl) {
         val url = play.playUrl
         if (!url.isNullOrBlank()) {
@@ -57,7 +57,6 @@ fun TvboxDetailScreen(
             viewModel.consumePlayUrl()
         }
     }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
