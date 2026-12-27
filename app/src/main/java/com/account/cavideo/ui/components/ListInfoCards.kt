@@ -126,7 +126,7 @@ fun MakerInfoCard(
 ) {
     val lastDate = item.rawFields["lastDate"] ?: item.rawFields["time"] ?: item.date
     val videos = item.rawFields["videos"] ?: item.rawFields["number"].orEmpty()
-    val works = parseWorks(item.rawFields["works"])
+    val works = parseWorks(item.rawFields["works"], item)
 
     Column(
         modifier = modifier
@@ -236,8 +236,11 @@ fun MakerInfoCard(
     }
 }
 
-private fun parseWorks(raw: String?): List<VideoItem> {
+private fun parseWorks(raw: String?, parent: VideoItem): List<VideoItem> {
     if (raw.isNullOrBlank()) return emptyList()
+    // works 本身不带来源，打开详情时沿用外面这条制作商的来源。
+    val parentSourceId = parent.sourceRuleId.ifBlank { parent.groupLabel }
+    val parentGroup = parent.groupLabel.ifBlank { parentSourceId }
     return try {
         val arr = JSONArray(raw)
         List(arr.length()) { i ->
@@ -248,6 +251,9 @@ private fun parseWorks(raw: String?): List<VideoItem> {
                 name = o.optString("name"),
                 url = o.optString("url"),
                 pic = o.optString("pic"),
+                sourceRuleId = parentSourceId,
+                sourceRuleName = parent.sourceRuleName,
+                groupLabel = parentGroup,
             )
         }
     } catch (e: JSONException) {

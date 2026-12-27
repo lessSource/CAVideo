@@ -128,8 +128,7 @@ fun SearchScreen(
         modifier = Modifier
             .fillMaxSize()
             .pageRootBackground()
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .statusBarsPadding(),
     ) {
         Row(
             modifier = Modifier

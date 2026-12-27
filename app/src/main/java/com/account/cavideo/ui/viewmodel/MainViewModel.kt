@@ -63,6 +63,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -128,6 +129,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var playerPageJob: Job? = null
     private var userProfileJob: Job? = null
     private var makerProfileJob: Job? = null
+    private val userProfilePageCache = mutableMapOf<Int, List<VideoItem>>()
+    private val makerProfilePageCache = mutableMapOf<Int, List<VideoItem>>()
+    private var userProfileLastPage: Int? = null
+    private var makerProfileLastPage: Int? = null
 
     private var uploadServer: RuleUploadServer? = null
     private var uploadPreviousBoundNetwork: Network? = null
@@ -971,15 +976,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isLoading = true,
             sourceName = source?.name.orEmpty(),
         )
-        loadMakerProfile()
+        makerProfilePageCache.clear()
+        makerProfileLastPage = null
+        loadMakerProfile(page = 1)
     }
 
-    fun reloadMakerProfile() = loadMakerProfile()
+    fun reloadMakerProfile() {
+        loadMakerProfile(page = _makerProfileState.value.currentPage.coerceAtLeast(1), force = true)
+    }
 
-    private fun loadMakerProfile() {
+    fun previousMakerProfilePage() {
+        val page = _makerProfileState.value.currentPage
+        if (page <= 1 || _makerProfileState.value.isLoading) return
+        loadMakerProfile(page = page - 1)
+    }
+
+    fun nextMakerProfilePage() {
+        val st = _makerProfileState.value
+        if (!st.hasNextPage || st.isLoading) return
+        loadMakerProfile(page = st.currentPage + 1)
+    }
+
+    private fun loadMakerProfile(page: Int = 1, force: Boolean = false) {
         val st = _makerProfileState.value
         val item = st.item ?: return
         val source = _sources.value.firstOrNull { it.id == st.sourceId }
+        val pagingEnabled = source?.endpoint(SiteEndpointType.MAKER_DETAIL)?.paging ?: true
+        val cached = if (force) null else makerProfilePageCache[page]
+        if (cached != null) {
+            _makerProfileState.update {
+                it.copy(
+                    works = cached,
+                    isLoading = false,
+                    error = null,
+                    currentPage = page,
+                    pagingEnabled = pagingEnabled,
+                    hasNextPage = makerHasNext(page, cached, pagingEnabled),
+                )
+            }
+            return
+        }
         makerProfileJob?.cancel()
         makerProfileJob = viewModelScope.launch {
             if (source == null || !source.hasEndpoint(SiteEndpointType.MAKER_DETAIL)) {
@@ -990,10 +1026,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _makerProfileState.update { it.copy(isLoading = false, error = "制作商链接为空") }
                 return@launch
             }
-            SiteExecutor.fetchMakerDetail(source, item.url, _settings.value.customUserAgent).fold(
+            val switchingPage = page != st.currentPage && st.works.isNotEmpty()
+            _makerProfileState.update { it.copy(isLoading = true, error = null, pagingEnabled = pagingEnabled) }
+            SiteExecutor.fetchMakerDetail(source, item.url, _settings.value.customUserAgent, page = page).fold(
                 onSuccess = { (finalUrl, first) ->
                     fun str(key: String): String = (first[key] as? String)?.trim().orEmpty()
                     val rawWorks = (first["works"] as? List<*>)?.filterIsInstance<Map<String, Any?>>().orEmpty()
+                    val works = rawWorks.mapNotNull { RuleMapper.mapRecordToVideoItem(it, source, finalUrl) }
+                    val previousWorks = makerProfilePageCache[page - 1] ?: if (page == st.currentPage + 1) st.works else emptyList()
+                    if (page > 1 && (works.isEmpty() || sameProfileWorks(works, previousWorks))) {
+                        makerProfileLastPage = page - 1
+                        _makerProfileState.update {
+                            it.copy(
+                                isLoading = false,
+                                error = null,
+                                hasNextPage = false,
+                                pagingEnabled = pagingEnabled,
+                            )
+                        }
+                        return@fold
+                    }
+                    makerProfilePageCache[page] = works
                     _makerProfileState.update {
                         it.copy(
                             name = str("name").ifBlank { it.name },
@@ -1001,17 +1054,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             desc = str("desc").ifBlank { it.desc },
                             videos = str("videos").ifBlank { str("number") }.ifBlank { it.videos },
                             lastDate = str("lastDate").ifBlank { str("time") }.ifBlank { it.lastDate },
-                            works = rawWorks.mapNotNull { RuleMapper.mapRecordToVideoItem(it, source, finalUrl) },
+                            works = works,
                             isLoading = false,
                             error = null,
+                            currentPage = page,
+                            pagingEnabled = pagingEnabled,
+                            hasNextPage = makerHasNext(page, works, pagingEnabled),
                         )
                     }
                 },
                 onFailure = { e ->
-                    _makerProfileState.update { it.copy(isLoading = false, error = e.message ?: "制作商详情加载失败") }
+                    _makerProfileState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = if (switchingPage) it.error else (e.message ?: "制作商详情加载失败"),
+                        )
+                    }
                 },
             )
         }
+    }
+
+    private fun makerHasNext(page: Int, works: List<VideoItem>, pagingEnabled: Boolean): Boolean {
+        if (!pagingEnabled || works.isEmpty()) return false
+        val last = makerProfileLastPage
+        if (last != null && page >= last) return false
+        return true
     }
 
     // ==================== Detail & Actor Profile ====================
@@ -1069,21 +1137,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isLoading = true,
             sourceName = source?.name.orEmpty(),
         )
-        loadUserProfile(actor, sourceId)
+        userProfilePageCache.clear()
+        userProfileLastPage = null
+        loadUserProfile(actor, sourceId, page = 1)
     }
 
     fun reloadUserProfile() {
         val st = _userProfileState.value
         val actor = st.actor ?: return
-        loadUserProfile(actor, st.sourceId)
+        loadUserProfile(actor, st.sourceId, page = st.currentPage.coerceAtLeast(1), force = true)
     }
 
-    private fun loadUserProfile(actor: ActorItem, sourceId: String) {
+    fun previousUserProfilePage() {
+        val st = _userProfileState.value
+        val actor = st.actor ?: return
+        if (st.currentPage <= 1 || st.isLoading) return
+        loadUserProfile(actor, st.sourceId, page = st.currentPage - 1)
+    }
+
+    fun nextUserProfilePage() {
+        val st = _userProfileState.value
+        val actor = st.actor ?: return
+        if (!st.hasNextPage || st.isLoading) return
+        loadUserProfile(actor, st.sourceId, page = st.currentPage + 1)
+    }
+
+    private fun loadUserProfile(actor: ActorItem, sourceId: String, page: Int = 1, force: Boolean = false) {
         val source = _sources.value.firstOrNull { it.id == sourceId }
+        val useDetail = source != null && source.hasEndpoint(SiteEndpointType.USER_DETAIL) && actor.url.isNotBlank()
+        val pagingEnabled = when {
+            useDetail -> source?.endpoint(SiteEndpointType.USER_DETAIL)?.paging ?: true
+            source != null && source.hasEndpoint(SiteEndpointType.SEARCH) -> source.endpoint(SiteEndpointType.SEARCH)?.paging ?: true
+            else -> false
+        }
+        val st = _userProfileState.value
+        val cached = if (force) null else userProfilePageCache[page]
+        if (cached != null) {
+            _userProfileState.update {
+                it.copy(
+                    works = cached,
+                    isLoading = false,
+                    error = if (cached.isEmpty() && it.fromSearch) "未找到相关作品" else null,
+                    currentPage = page,
+                    pagingEnabled = pagingEnabled,
+                    hasNextPage = userHasNext(page, cached, pagingEnabled),
+                )
+            }
+            return
+        }
         userProfileJob?.cancel()
         userProfileJob = viewModelScope.launch {
+            val switchingPage = page != st.currentPage && st.works.isNotEmpty()
             if (source != null && source.hasEndpoint(SiteEndpointType.USER_DETAIL) && actor.url.isNotBlank()) {
-                val res = SiteExecutor.fetchUserDetail(source, actor.url, _settings.value.customUserAgent)
+                _userProfileState.update { it.copy(isLoading = true, error = null, pagingEnabled = pagingEnabled) }
+                val res = SiteExecutor.fetchUserDetail(source, actor.url, _settings.value.customUserAgent, page = page)
                 res.fold(
                     onSuccess = { (finalUrl, first) ->
                         fun str(key: String): String = (first[key] as? String)?.trim().orEmpty()
@@ -1101,30 +1208,91 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                         val rawWorks = (first["works"] as? List<*>)?.filterIsInstance<Map<String, Any?>>().orEmpty()
                         val works = rawWorks.mapNotNull { RuleMapper.mapRecordToVideoItem(it, source, finalUrl) }
+                        if (rejectEmptyProfilePage(page, works, userProfilePageCache[page - 1] ?: if (page == st.currentPage + 1) st.works else emptyList())) {
+                            userProfileLastPage = page - 1
+                            _userProfileState.update {
+                                it.copy(isLoading = false, hasNextPage = false, pagingEnabled = pagingEnabled)
+                            }
+                            return@fold
+                        }
+                        userProfilePageCache[page] = works
                         _userProfileState.update {
-                            it.copy(info = info, works = works, isLoading = false, error = null, fromSearch = false)
+                            it.copy(
+                                info = if (page == 1 || it.info == null) info else it.info,
+                                works = works,
+                                isLoading = false,
+                                error = null,
+                                fromSearch = false,
+                                currentPage = page,
+                                pagingEnabled = pagingEnabled,
+                                hasNextPage = userHasNext(page, works, pagingEnabled),
+                            )
                         }
                     },
                     onFailure = { e ->
-                        _userProfileState.update { it.copy(isLoading = false, error = e.message ?: "演员详情加载失败") }
+                        _userProfileState.update {
+                            it.copy(
+                                isLoading = false,
+                                error = if (switchingPage) it.error else (e.message ?: "演员详情加载失败"),
+                            )
+                        }
                     },
                 )
             } else if (source != null && source.hasEndpoint(SiteEndpointType.SEARCH)) {
-                val res = SiteExecutor.search(source, actor.name, page = 1, userAgent = _settings.value.customUserAgent)
+                _userProfileState.update { it.copy(isLoading = true, error = null, pagingEnabled = pagingEnabled) }
+                val res = SiteExecutor.search(source, actor.name, page = page, userAgent = _settings.value.customUserAgent)
                 res.fold(
                     onSuccess = { works ->
+                        if (rejectEmptyProfilePage(page, works, userProfilePageCache[page - 1] ?: if (page == st.currentPage + 1) st.works else emptyList())) {
+                            userProfileLastPage = page - 1
+                            _userProfileState.update {
+                                it.copy(isLoading = false, hasNextPage = false, pagingEnabled = pagingEnabled, fromSearch = true)
+                            }
+                            return@fold
+                        }
+                        userProfilePageCache[page] = works
                         _userProfileState.update {
-                            it.copy(works = works, isLoading = false, error = if (works.isEmpty()) "未找到相关作品" else null, fromSearch = true)
+                            it.copy(
+                                works = works,
+                                isLoading = false,
+                                error = if (works.isEmpty()) "未找到相关作品" else null,
+                                fromSearch = true,
+                                currentPage = page,
+                                pagingEnabled = pagingEnabled,
+                                hasNextPage = userHasNext(page, works, pagingEnabled),
+                            )
                         }
                     },
                     onFailure = { e ->
-                        _userProfileState.update { it.copy(isLoading = false, error = e.message ?: "加载失败", fromSearch = true) }
+                        _userProfileState.update {
+                            it.copy(
+                                isLoading = false,
+                                error = if (switchingPage) it.error else (e.message ?: "加载失败"),
+                                fromSearch = true,
+                            )
+                        }
                     },
                 )
             } else {
                 _userProfileState.update { it.copy(isLoading = false, error = "当前站点未配置演员详情或搜索端点") }
             }
         }
+    }
+
+    private fun userHasNext(page: Int, works: List<VideoItem>, pagingEnabled: Boolean): Boolean {
+        if (!pagingEnabled || works.isEmpty()) return false
+        val last = userProfileLastPage
+        if (last != null && page >= last) return false
+        return true
+    }
+
+    private fun rejectEmptyProfilePage(page: Int, works: List<VideoItem>, previousWorks: List<VideoItem>): Boolean {
+        return page > 1 && (works.isEmpty() || sameProfileWorks(works, previousWorks))
+    }
+
+    private fun sameProfileWorks(a: List<VideoItem>, b: List<VideoItem>): Boolean {
+        if (a.isEmpty() || b.isEmpty() || a.size != b.size) return false
+        return a.map { it.url.ifBlank { it.id } } == b.map { it.url.ifBlank { it.id } }
     }
 
     // ==================== Player & Mini-Player ====================

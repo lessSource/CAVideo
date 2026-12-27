@@ -154,7 +154,9 @@ private fun ListItemCard(
         ListItemKind.MAKER -> MakerInfoCard(
             item = item,
             onClick = onClick,
-            onWorkClick = { work -> onOpenDetail(work) },
+            onWorkClick = { work ->
+                onOpenDetail(work)
+            },
         )
         ListItemKind.VIDEO -> when (layout) {
             ListLayoutType.VIDEO_LIST_SINGLE -> DetailListCard(item = item, onClick = onClick)

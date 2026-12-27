@@ -65,6 +65,8 @@ private val DetailCardShape = RoundedCornerShape(18.dp)
 internal fun DetailHeroHeader(
     item: VideoItem,
     isFav: Boolean,
+    /** 背后大图地址。默认用当前条目的 pic（详情返回的图，详情没给时是列表图）。 */
+    backdropPic: String = item.pic,
     canResume: Boolean,
     watched: WatchHistoryItem?,
     onBack: () -> Unit,
@@ -72,186 +74,200 @@ internal fun DetailHeroHeader(
     onToggleFavorite: () -> Unit,
 ) {
     val context = LocalContext.current
-                    val backdropRequest = remember(item.pic, context) {
-                        ImageRequest.Builder(context)
-                            .data(item.pic)
-                            .size(72, 96)
-                            .precision(Precision.INEXACT)
-                            .crossfade(false)
-                            .build()
-                    }
-                    val posterRequest = remember(item.pic, context) {
-                        ImageRequest.Builder(context)
-                            .data(item.pic)
-                            .size(256, 360)
-                            .precision(Precision.INEXACT)
-                            .crossfade(false)
-                            .build()
-                    }
-                    Box(
+    val backdropRequest = remember(backdropPic, context) {
+        ImageRequest.Builder(context)
+            .data(backdropPic)
+            .size(72, 96)
+            .precision(Precision.INEXACT)
+            .crossfade(false)
+            .build()
+    }
+    val posterRequest = remember(item.pic, context) {
+        ImageRequest.Builder(context)
+            .data(item.pic)
+            .size(256, 360)
+            .precision(Precision.INEXACT)
+            .crossfade(false)
+            .build()
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(300.dp),
+    ) {
+        val backdropPlaceholder = rememberPlaceholderPainter(portraitContainer = false)
+        val posterPlaceholder = rememberPlaceholderPainter(portraitContainer = true)
+        if (backdropPic.isNotBlank()) {
+            AsyncImage(
+                model = backdropRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                placeholder = backdropPlaceholder,
+                error = backdropPlaceholder,
+                fallback = backdropPlaceholder,
+            )
+        } else {
+            ImagePlaceholder(modifier = Modifier.fillMaxSize(), portraitContainer = false)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = 0.4f),
+                        0.55f to MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                        1.0f to MaterialTheme.colorScheme.background,
+                    )
+                ),
+        )
+
+        // Top bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.35f)),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "返回",
+                    tint = Color.White,
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (item.url.isNotBlank()) {
+                    IconButton(
+                        onClick = {
+                            onCopyLink()
+                        },
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(300.dp),
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.35f)),
                     ) {
-                        val backdropPlaceholder = rememberPlaceholderPainter(portraitContainer = false)
-                        val posterPlaceholder = rememberPlaceholderPainter(portraitContainer = true)
-                        if (item.pic.isNotBlank()) {
-                            AsyncImage(
-                                model = backdropRequest,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                                placeholder = backdropPlaceholder,
-                                error = backdropPlaceholder,
-                                fallback = backdropPlaceholder,
-                            )
-                        } else {
-                            ImagePlaceholder(modifier = Modifier.fillMaxSize(), portraitContainer = false)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        0.0f to Color.Black.copy(alpha = 0.4f),
-                                        0.55f to MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
-                                        1.0f to MaterialTheme.colorScheme.background,
-                                    )
-                                ),
+                        Icon(
+                            Icons.Rounded.Link,
+                            contentDescription = "复制链接",
+                            tint = Color.White
                         )
-
-                        // Top bar
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            IconButton(
-                                onClick = onBack,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.35f)),
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "返回",
-                                    tint = Color.White,
-                                )
-                            }
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (item.url.isNotBlank()) {
-                                    IconButton(
-                                        onClick = {
-                                            onCopyLink()
-                                        },
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.35f)),
-                                    ) {
-                                        Icon(Icons.Rounded.Link, contentDescription = "复制链接", tint = Color.White)
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { onToggleFavorite() },
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.35f)),
-                                ) {
-                                    Icon(
-                                        if (isFav) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                        contentDescription = "收藏",
-                                        tint = if (isFav) AccentRose else Color.White,
-                                    )
-                                }
-                            }
-                        }
-
-                        // Poster + Title overlay
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Surface(
-                                modifier = Modifier
-                                    .width(112.dp)
-                                    .height(156.dp)
-                                    .clip(RoundedCornerShape(14.dp)),
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shadowElevation = 6.dp,
-                            ) {
-                                if (item.pic.isNotBlank()) {
-                                    AsyncImage(
-                                        model = posterRequest,
-                                        contentDescription = item.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                        placeholder = posterPlaceholder,
-                                        error = posterPlaceholder,
-                                        fallback = posterPlaceholder,
-                                    )
-                                } else {
-                                    ImagePlaceholder(modifier = Modifier.fillMaxSize(), portraitContainer = true)
-                                }
-                            }
-
-                            Spacer(Modifier.width(14.dp))
-
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = item.name,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    if (item.groupLabel.isNotBlank()) {
-                                        StatusPill(text = item.groupLabel)
-                                    }
-                                    if (item.displayBadge.isNotBlank()) {
-                                        StatusPill(
-                                            text = item.displayBadge,
-                                            backgroundColor = AccentRose.copy(alpha = 0.18f),
-                                            textColor = AccentRose,
-                                        )
-                                    }
-                                    if (item.date.isNotBlank()) {
-                                        StatusPill(
-                                            text = item.date,
-                                            backgroundColor = MaterialTheme.colorScheme.surfaceVariant,
-                                            textColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                                if (canResume && watched != null) {
-                                    val pct = (watched.progressFraction * 100).toInt()
-                                    Text(
-                                        text = "上次看到 " + watched.episodeName.ifBlank { "正片" } +
-                                            if (pct > 0) " · " + pct + "%" else "",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
                     }
+                }
+                IconButton(
+                    onClick = { onToggleFavorite() },
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.35f)),
+                ) {
+                    Icon(
+                        if (isFav) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                        contentDescription = "收藏",
+                        tint = if (isFav) AccentRose else Color.White,
+                    )
+                }
+            }
+        }
+
+        // Poster + Title overlay
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Surface(
+                modifier = Modifier
+                    .width(112.dp)
+                    .height(156.dp)
+                    .clip(RoundedCornerShape(14.dp)),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shadowElevation = 6.dp,
+            ) {
+                if (item.pic.isNotBlank()) {
+                    AsyncImage(
+                        model = posterRequest,
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                        placeholder = posterPlaceholder,
+                        error = posterPlaceholder,
+                        fallback = posterPlaceholder,
+                    )
+                } else {
+                    ImagePlaceholder(modifier = Modifier.fillMaxSize(), portraitContainer = true)
+                }
+            }
+
+            Spacer(Modifier.width(14.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = item.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val heroTitle = item.rawFields["title"].orEmpty().trim()
+                if (heroTitle.isNotBlank() && heroTitle != item.name) {
+                    Text(
+                        text = heroTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (item.groupLabel.isNotBlank()) {
+                        StatusPill(text = item.groupLabel)
+                    }
+                    if (item.displayBadge.isNotBlank()) {
+//                        StatusPill(
+//                            text = item.displayBadge,
+//                            backgroundColor = AccentRose.copy(alpha = 0.18f),
+//                            textColor = AccentRose,
+//                        )
+                    }
+                    if (item.date.isNotBlank()) {
+//                        StatusPill(
+//                            text = item.date,
+//                            backgroundColor = MaterialTheme.colorScheme.surfaceVariant,
+//                            textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+//                        )
+                    }
+                }
+                if (canResume && watched != null) {
+                    val pct = (watched.progressFraction * 100).toInt()
+                    Text(
+                        text = "上次看到 " + watched.episodeName.ifBlank { "正片" } +
+                                if (pct > 0) " · " + pct + "%" else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -308,7 +324,8 @@ internal fun BoxScope.DetailBottomActionBar(
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (canResume) "继续播放" + (watchedEpisodeName?.takeIf { it.isNotBlank() }?.let { " · " + it } ?: "")
+                    if (canResume) "继续播放" + (watchedEpisodeName?.takeIf { it.isNotBlank() }
+                        ?.let { " · " + it } ?: "")
                     else "立即播放",
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
@@ -340,7 +357,10 @@ internal fun DetailCard(content: @Composable () -> Unit) {
 
 @Composable
 internal fun DetailSectionTitle(title: String, count: Int? = null) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
         Box(
             modifier = Modifier
                 .width(3.dp)

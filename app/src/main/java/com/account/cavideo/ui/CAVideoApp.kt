@@ -53,6 +53,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.account.cavideo.data.model.BackgroundPage
 import com.account.cavideo.data.model.ListItemKind
+import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.data.model.listItemKind
 import com.account.cavideo.data.model.toActorItem
 import com.account.cavideo.ui.components.FloatingMiniPlayer
@@ -99,6 +100,13 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
     val activeExoPlayer by viewModel.activeExoPlayer.collectAsState()
     val miniPlayerRequest by viewModel.playerRequest.collectAsState()
     val navController = rememberNavController()
+
+    // 默认先进入详情页，按站点详情流程走。
+    // 当前站点源没有可靠的「列表直接进播放页」标记，因此不做列表直达播放例外。
+    val openVideoOrPlay: (VideoItem) -> Unit = { item ->
+        viewModel.openVideoDetail(item)
+        navController.navigate("detail")
+    }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(toast) {
@@ -110,7 +118,6 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
-
     CAVideoTheme(themeMode = settings.themeMode) {
         CompositionLocalProvider(LocalPlaceholderImageMode provides settings.placeholderImageMode) {
             // 根容器高度固定为全屏：底部导航栏放在各主 Tab 各自的路由内部，
@@ -212,8 +219,7 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                                         navController.navigate("search")
                                     },
                                     onOpenDetail = { item ->
-                                        viewModel.openVideoDetail(item)
-                                        navController.navigate("detail")
+                                        openVideoOrPlay(item)
                                     },
                                     onOpenRuleManager = { navController.navigate("rules") },
                                     onOpenHomeSourceSettings = { navController.navigate("home_source_settings") },
@@ -227,8 +233,7 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                                 viewModel = viewModel,
                                 onBack = { navController.popBackStack() },
                                 onOpenDetail = { item ->
-                                    viewModel.openVideoDetail(item)
-                                    navController.navigate("detail")
+                                    openVideoOrPlay(item)
                                 },
                                 onResumePlay = { hist ->
                                     viewModel.launchPlayer(
@@ -292,21 +297,22 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                                 onBack = { navController.popBackStack() },
                                 onOpenRuleManager = { navController.navigate("rules") },
                                 onOpenDetail = { item ->
-                                    debugPrint("item")
-                                    debugPrint(item)
+                                    debugPrint(item, "item")
                                     when (item.listItemKind) {
+
                                         ListItemKind.USER -> {
-                                            viewModel.openUserProfile(item.toActorItem(), item.sourceRuleId.ifBlank { item.groupLabel })
+                                            viewModel.openUserProfile(
+                                                item.toActorItem(),
+                                                item.sourceRuleId.ifBlank { item.groupLabel })
                                             navController.navigate(item.listItemKind.detailRoute)
                                         }
+
                                         ListItemKind.MAKER -> {
                                             viewModel.openMakerProfile(item)
                                             navController.navigate(item.listItemKind.detailRoute)
                                         }
-                                        ListItemKind.VIDEO -> {
-                                            viewModel.openVideoDetail(item)
-                                            navController.navigate(item.listItemKind.detailRoute)
-                                        }
+
+                                        ListItemKind.VIDEO -> openVideoOrPlay(item)
                                     }
                                 },
                             )
@@ -322,6 +328,7 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                                     navController.navigate("player")
                                 },
                                 onOpenRelated = { related ->
+                                    // 相关推荐仍在当前详情页内切换，不额外压一层详情
                                     viewModel.openVideoDetail(related)
                                 },
                                 onOpenActor = { actor, groupLabel ->
@@ -337,8 +344,7 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                                 viewModel = viewModel,
                                 onBack = { navController.popBackStack() },
                                 onOpenDetail = { work ->
-                                    viewModel.openVideoDetail(work)
-                                    navController.navigate("detail")
+                                    openVideoOrPlay(work)
                                 },
                             )
                         }
@@ -349,8 +355,7 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                                 viewModel = viewModel,
                                 onBack = { navController.popBackStack() },
                                 onOpenDetail = { work ->
-                                    viewModel.openVideoDetail(work)
-                                    navController.navigate("detail")
+                                    openVideoOrPlay(work)
                                 },
                             )
                         }

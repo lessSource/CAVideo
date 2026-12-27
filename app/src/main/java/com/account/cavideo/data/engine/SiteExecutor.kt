@@ -12,6 +12,8 @@ import com.account.cavideo.data.model.VideoHomeData
 import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.util.DebugLog
 import com.account.cavideo.util.debugPrint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 data class SiteTestResult(
     val ok: Boolean,
@@ -176,20 +178,23 @@ object SiteExecutor {
             defaultUserAgent = userAgent,
         )
         val fetch = WebParserHttpClient.fetchBuiltRequest(built)
-        val detail = when (ep.parse.type) {
-            SiteParseType.MACCMS -> JsonApiParser.parseMacCmsDetail(fetch.html, source, fetch.finalUrl, item)
-            SiteParseType.JSON -> JsonApiParser.parseCustomDetail(
-                fetch.html,
-                ep.parse.json ?: JsonParseConfig(),
-                source,
-                fetch.finalUrl,
-                item,
-            )
-            SiteParseType.HTML -> {
-                val tree = ep.parse.rule ?: error("HTML 详情端点缺少 parse.rule")
-                val records = WebParserEngine.parseHtml(fetch.html, tree, fetch.finalUrl).records
-                val first = records.firstOrNull() ?: emptyMap()
-                RuleMapper.mapRecordToVideoDetail(item, first, source, fetch.finalUrl)
+        // 详情 HTML/JSON 解析放到后台线程，避免详情返回时占用主线程、卡住进入详情的动画
+        val detail = withContext(Dispatchers.Default) {
+            when (ep.parse.type) {
+                SiteParseType.MACCMS -> JsonApiParser.parseMacCmsDetail(fetch.html, source, fetch.finalUrl, item)
+                SiteParseType.JSON -> JsonApiParser.parseCustomDetail(
+                    fetch.html,
+                    ep.parse.json ?: JsonParseConfig(),
+                    source,
+                    fetch.finalUrl,
+                    item,
+                )
+                SiteParseType.HTML -> {
+                    val tree = ep.parse.rule ?: error("HTML 详情端点缺少 parse.rule")
+                    val records = WebParserEngine.parseHtml(fetch.html, tree, fetch.finalUrl).records
+                    val first = records.firstOrNull() ?: emptyMap()
+                    RuleMapper.mapRecordToVideoDetail(item, first, source, fetch.finalUrl)
+                }
             }
         }
         DebugLog.d(
@@ -217,9 +222,12 @@ object SiteExecutor {
             defaultUserAgent = userAgent,
         )
         val fetch = WebParserHttpClient.fetchBuiltRequest(built)
-        val tree = ep.parse.rule ?: error("播放页端点缺少 parse.rule")
-        val records = WebParserEngine.parseHtml(fetch.html, tree, fetch.finalUrl).records
-        val info = RuleMapper.mapRecordToPlayerPage(records.firstOrNull().orEmpty(), fetch.finalUrl)
+        // 播放页 HTML 解析放到后台线程，避免播放页返回时占用主线程、卡住详情进入播放页的动画
+        val info = withContext(Dispatchers.Default) {
+            val tree = ep.parse.rule ?: error("播放页端点缺少 parse.rule")
+            val records = WebParserEngine.parseHtml(fetch.html, tree, fetch.finalUrl).records
+            RuleMapper.mapRecordToPlayerPage(records.firstOrNull().orEmpty(), fetch.finalUrl)
+        }
         DebugLog.d(
             TAG,
             "${source.id}.player url=${fetch.finalUrl} status=${fetch.statusCode} " +
@@ -234,6 +242,7 @@ object SiteExecutor {
         source: SiteSource,
         profileUrl: String,
         userAgent: String = AppSettings.DEFAULT_UA,
+        page: Int = 1,
     ): Result<Pair<String, Map<String, Any?>>> = runCatching {
         val ep = source.endpoint(SiteEndpointType.USER_DETAIL)
             ?: error("站点「${source.name}」未配置演员详情端点")
@@ -242,6 +251,7 @@ object SiteExecutor {
             endpoint = ep,
             params = mapOf("url" to profileUrl),
             overrideUrl = profileUrl,
+            page = page,
             defaultUserAgent = userAgent,
         )
         val fetch = WebParserHttpClient.fetchBuiltRequest(built)
@@ -261,6 +271,7 @@ object SiteExecutor {
         source: SiteSource,
         makerUrl: String,
         userAgent: String = AppSettings.DEFAULT_UA,
+        page: Int = 1,
     ): Result<Pair<String, Map<String, Any?>>> = runCatching {
         val ep = source.endpoint(SiteEndpointType.MAKER_DETAIL)
             ?: error("站点「${source.name}」未配置制作商详情规则")
@@ -269,6 +280,7 @@ object SiteExecutor {
             endpoint = ep,
             params = mapOf("url" to makerUrl),
             overrideUrl = makerUrl,
+            page = page,
             defaultUserAgent = userAgent,
         )
         val fetch = WebParserHttpClient.fetchBuiltRequest(built)

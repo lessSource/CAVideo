@@ -74,6 +74,9 @@ data class UserProfileUiState(
     val error: String? = null,
     val sourceName: String = "",
     val fromSearch: Boolean = false,
+    val currentPage: Int = 1,
+    val hasNextPage: Boolean = false,
+    val pagingEnabled: Boolean = true,
 )
 
 data class MakerProfileUiState(
@@ -88,6 +91,9 @@ data class MakerProfileUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
     val sourceName: String = "",
+    val currentPage: Int = 1,
+    val hasNextPage: Boolean = false,
+    val pagingEnabled: Boolean = true,
 )
 
 data class DetailUiState(

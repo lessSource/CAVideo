@@ -281,8 +281,20 @@ data class SiteEndpoint(
     val filters: List<SiteListFilter> = emptyList(),
     val categoryFilterMap: Map<String, String> = emptyMap(),
     val defaultFilterGroup: String = "",
+    /**
+     * 详情页背后大图的来源。空、detail、default：用详情返回的 pic（详情没给图时仍用列表传入的图）。
+     * 其他值（如 list）：直接用打开详情时列表传过来的 pic。
+     */
+    val backdropPic: String = "",
 ) {
     fun effectiveSearchable(defaultSearchable: Boolean): Boolean = searchable ?: defaultSearchable
+
+    /** 背后大图是否直接使用列表传入的 pic。 */
+    val useListBackdropPic: Boolean
+        get() {
+            val key = backdropPic.trim().lowercase()
+            return key.isNotEmpty() && key != "detail" && key != "default"
+        }
 
     fun toJson(embedParse: Boolean = true): JSONObject = JSONObject().apply {
         put("request", request.toJson())
@@ -295,6 +307,7 @@ data class SiteEndpoint(
         if (filters.isNotEmpty()) put("filters", JSONArray(filters.map { it.toJson() }))
         if (categoryFilterMap.isNotEmpty()) put("categoryFilterMap", JSONObject(categoryFilterMap))
         if (defaultFilterGroup.isNotBlank()) put("defaultFilterGroup", defaultFilterGroup)
+        if (backdropPic.isNotBlank()) put("backdropPic", backdropPic)
     }
 
     companion object {
@@ -315,6 +328,7 @@ data class SiteEndpoint(
                 filters = parseListFilters(obj.optJSONArray("filters")),
                 categoryFilterMap = jsonToStringMap(obj.optJSONObject("categoryFilterMap")),
                 defaultFilterGroup = obj.optString("defaultFilterGroup", "").trim(),
+                backdropPic = obj.optString("backdropPic", "").trim(),
             )
         }
     }

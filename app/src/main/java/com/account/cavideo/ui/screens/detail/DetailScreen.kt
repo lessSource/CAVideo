@@ -66,6 +66,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.account.cavideo.data.model.AppRuleMode
+import com.account.cavideo.data.model.ListLayoutType
+import com.account.cavideo.data.model.SiteEndpointType
 import com.account.cavideo.data.model.ActorItem
 import com.account.cavideo.data.model.EpisodeItem
 import com.account.cavideo.data.model.PlaySource
@@ -94,10 +96,29 @@ fun DetailScreen(
 
     val detail = detailState.detail
     val item = detail?.item ?: detailState.baseItem
+    val sources by viewModel.sources.collectAsState()
     val actors = remember(detail?.actors) {
         detail?.actors?.distinctBy { it.url.ifBlank { it.name } }.orEmpty()
     }
     val videoLayout = viewModel.sourceModeFor(item?.sourceRuleId, item?.groupLabel) == AppRuleMode.VIDEO
+    val detailEndpoint = remember(sources, detailState.selectedSourceId, item?.sourceRuleId, item?.groupLabel) {
+        val key = detailState.selectedSourceId.ifBlank {
+            item?.sourceRuleId?.takeIf { it.isNotBlank() } ?: item?.groupLabel.orEmpty()
+        }
+        sources.firstOrNull { it.id == key || it.name.equals(key, ignoreCase = true) }
+            ?.endpoint(SiteEndpointType.DETAIL)
+    }
+    // 背后大图：默认用详情返回的 pic；配置为其他值时直接用列表传过来的 pic
+    val backdropPic = if (detailEndpoint?.useListBackdropPic == true) {
+        detailState.baseItem?.pic.orEmpty()
+    } else {
+        detail?.item?.pic?.takeIf { it.isNotBlank() } ?: detailState.baseItem?.pic.orEmpty()
+    }
+    // 相关推荐：详情端点 layout 明确为两列时用两列，否则保持左右大图滑动
+    val relatedTwoColumns = detailEndpoint?.layout?.trim().orEmpty().let { layout ->
+        layout.isNotEmpty() &&
+            ListLayoutType.fromKey(layout, AppRuleMode.VIDEO) == ListLayoutType.VIDEO_GRID_2
+    }
     if (item == null) {
         Box(
             modifier = Modifier
@@ -191,6 +212,7 @@ fun DetailScreen(
                 item(key = "detail_header") {
                     DetailHeroHeader(
                         item = item,
+                        backdropPic = backdropPic,
                         isFav = isFav,
                         canResume = canResume,
                         watched = watched,
@@ -595,10 +617,12 @@ fun DetailScreen(
                                             .crossfade(false)
                                             .build()
                                     }
+                                    // 固定高度，宽度按图片自身比例变化；加载前先按原来的 16:10 占位。
+                                    var previewRatio by remember(imgUrl) { mutableStateOf(16f / 10f) }
                                     Box(
                                         modifier = Modifier
-                                            .width(170.dp)
-                                            .aspectRatio(16f / 10f)
+                                            .height(106.dp)
+                                            .aspectRatio(previewRatio)
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(MaterialTheme.colorScheme.surfaceVariant)
                                             .clickable { lightboxIndex = imgIndex },
@@ -608,11 +632,19 @@ fun DetailScreen(
                                         AsyncImage(
                                             model = previewReq.takeIf { imgUrl.isNotBlank() },
                                             contentDescription = "剧照",
-                                            contentScale = ContentScale.Crop,
+                                            contentScale = ContentScale.Fit,
                                             modifier = Modifier.fillMaxSize(),
                                             placeholder = placeholder,
                                             error = placeholder,
                                             fallback = placeholder,
+                                            onSuccess = { success ->
+                                                val intrinsic = success.painter.intrinsicSize
+                                                if (intrinsic.width.isFinite() && intrinsic.height.isFinite() &&
+                                                    intrinsic.width > 0f && intrinsic.height > 0f
+                                                ) {
+                                                    previewRatio = intrinsic.width / intrinsic.height
+                                                }
+                                            },
                                         )
                                     }
                                 }
@@ -722,27 +754,59 @@ fun DetailScreen(
                             DetailSectionTitle("相关推荐", count = detail.relatedWorks.size)
                         }
                     }
-                    item(key = "related_row") {
-                        val uniqueWorks = detail.relatedWorks.distinctBy { work ->
-                            work.id.ifBlank { work.url }
-                        }
-                        BoxWithConstraints {
-                            val cardWidth = (maxWidth - 16.dp * 2 - 10.dp)
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
+                    val uniqueWorks = detail.relatedWorks.distinctBy { work ->
+                        work.id.ifBlank { work.url }
+                    }
+                    if (relatedTwoColumns) {
+                        val rows = uniqueWorks.chunked(2)
+                        items(
+                            count = rows.size,
+                            key = { index ->
+                                val work = rows[index].first()
+                                "related_grid_" + index + "_" + work.id.ifBlank { work.url }
+                            },
+                        ) { index ->
+                            val row = rows[index]
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 5.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                items(
-                                    items = uniqueWorks,
-                                    key = { work -> "related_" + work.id.ifBlank { work.url } },
-                                ) { work ->
+                                row.forEach { work ->
                                     PosterVideoCard(
                                         item = work,
                                         onClick = { onOpenRelated(work) },
-                                        modifier = Modifier.width(cardWidth),
+                                        modifier = Modifier.weight(1f),
                                         videoLayout = videoLayout,
-                                        portraitPlaceholder = false,
+                                        portraitPlaceholder = true,
                                     )
+                                }
+                                if (row.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    } else {
+                        item(key = "related_row") {
+                            BoxWithConstraints {
+                                val cardWidth = (maxWidth - 16.dp * 2 - 10.dp)
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    items(
+                                        items = uniqueWorks,
+                                        key = { work -> "related_" + work.id.ifBlank { work.url } },
+                                    ) { work ->
+                                        PosterVideoCard(
+                                            item = work,
+                                            onClick = { onOpenRelated(work) },
+                                            modifier = Modifier.width(cardWidth),
+                                            videoLayout = videoLayout,
+                                            portraitPlaceholder = false,
+                                        )
+                                    }
                                 }
                             }
                         }

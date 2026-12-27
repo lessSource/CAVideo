@@ -112,6 +112,14 @@ fun PlayerScreen(
     var expandDesc by remember { mutableStateOf(false) }
 
     var activeWebView by remember { mutableStateOf<WebView?>(null) }
+
+    // 创建 WebView / 原生播放器比较耗时，等详情进入播放页的滑入动画（260ms）结束后再挂载，
+    // 避免在动画期间占用主线程导致卡顿。等待期间视频区域保持黑色。
+    var mountPlayerView by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(300L)
+        mountPlayerView = true
+    }
     var activeGsyPlayer by remember { mutableStateOf<CAVideoGsyPlayer?>(null) }
 
     val effectiveUrl = remember(playbackMode, req.playUrl, req.pageUrl, req.videoItem.url) {
@@ -321,7 +329,7 @@ fun PlayerScreen(
                 },
             ) {
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-                    if (playbackMode == PlaybackMode.NATIVE) {
+                    if (mountPlayerView && playbackMode == PlaybackMode.NATIVE) {
                         val initialResumeMs = remember(effectiveUrl, req.playUrl) {
                             val miniPos = viewModel.consumeMiniPlayerResumePosition(effectiveUrl)
                             when {
@@ -352,7 +360,7 @@ fun PlayerScreen(
                             onProgressReport = viewModel::updatePlayerProgress,
                             modifier = Modifier.fillMaxSize(),
                         )
-                    } else {
+                    } else if (mountPlayerView) {
                         WebViewPlayerWithExtractor(
                             url = effectiveUrl,
                             userAgent = pageUserAgent,
