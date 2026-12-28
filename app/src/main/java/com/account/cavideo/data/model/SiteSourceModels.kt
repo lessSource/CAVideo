@@ -36,6 +36,9 @@ data class JsonParseConfig(
     val categories: String = "class",
     val categoryName: String = "type_name",
     val categoryId: String = "type_id",
+    /** 分类对象里作品数组的字段名。空则依次尝试 videos、works、list */
+    val categoryWorks: String = "",
+    /** CAVideo 字段 → 接口字段路径；以 ":=" 开头的值是固定值（如 ":=国产"） */
     val fields: Map<String, String> = defaultFields(),
     val detailUrlTemplate: String = "",
 ) {
@@ -44,6 +47,7 @@ data class JsonParseConfig(
         if (categories.isNotBlank()) put("categories", categories)
         if (categoryName.isNotBlank()) put("categoryName", categoryName)
         if (categoryId.isNotBlank()) put("categoryId", categoryId)
+        if (categoryWorks.isNotBlank()) put("categoryWorks", categoryWorks)
         if (fields.isNotEmpty()) put("fields", JSONObject(fields))
         if (detailUrlTemplate.isNotBlank()) put("detailUrlTemplate", detailUrlTemplate)
     }
@@ -77,6 +81,7 @@ data class JsonParseConfig(
                 categories = obj.optString("categories", "class").trim(),
                 categoryName = obj.optString("categoryName", "type_name").trim(),
                 categoryId = obj.optString("categoryId", "type_id").trim(),
+                categoryWorks = obj.optString("categoryWorks", "").trim(),
                 fields = fields.ifEmpty { defaultFields() },
                 detailUrlTemplate = obj.optString("detailUrlTemplate", "").trim(),
             )

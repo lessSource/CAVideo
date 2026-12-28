@@ -18,6 +18,8 @@ import org.json.JSONObject
  */
 object JsonApiParser {
 
+    private const val FIXED_VALUE_PREFIX = ":="
+
     private val macCmsConfig = JsonParseConfig(
         list = "list",
         categories = "class",
@@ -122,15 +124,46 @@ object JsonApiParser {
         baseUrl: String,
     ): VideoHomeData {
         val root = parseRoot(rawJson)
-        val items = parseListFromRoot(root, config, source, baseUrl)
-        val catArr = readArray(root, config.categories)
+        // 默认 list 对不上时，兼容首页接口把推荐放在 data.recommend 的结构。
+        val listArr = fixedStructure(config.list) ?: readArrayOrFallback(
+            root,
+            config.list,
+            defaultPath = "list",
+            fallbacks = listOf("data.recommend", "recommend", "data.list"),
+        )
+        val items = parseListFromArray(listArr, config, source, baseUrl)
+        // 默认 class 对不上时，兼容首页接口把分类放在 data.categories 的结构。
+        val catArr = fixedStructure(config.categories) ?: readArrayOrFallback(
+            root,
+            config.categories,
+            defaultPath = "class",
+            fallbacks = listOf("data.categories", "categories"),
+        )
         val categories = buildList {
             for (i in 0 until catArr.length()) {
                 val obj = catArr.optJSONObject(i) ?: continue
-                val name = readString(obj, config.categoryName)
-                val catId = readString(obj, config.categoryId)
+                val name = readStructureScalar(obj, config.categoryName)
+                val catId = readStructureScalar(obj, config.categoryId)
                 if (name.isBlank()) continue
-                add(VideoHomeCategory(name = name, id = catId))
+                // 分类下的作品可能嵌在 videos 或 works 里，首页分类区要展示这些作品。
+                val fixedWorks = fixedStructure(config.categoryWorks)
+                val worksArr = if (fixedWorks != null) {
+                    fixedWorks
+                } else if (config.categoryWorks.isNotBlank()) {
+                    obj.optJSONArray(config.categoryWorks) ?: JSONArray()
+                } else {
+                    sequenceOf("videos", "works", "list")
+                        .mapNotNull { key -> obj.optJSONArray(key) }
+                        .firstOrNull { it.length() > 0 }
+                        ?: JSONArray()
+                }
+                add(
+                    VideoHomeCategory(
+                        name = name,
+                        id = catId,
+                        works = parseListFromArray(worksArr, config, source, baseUrl),
+                    ),
+                )
             }
         }
         return VideoHomeData(
@@ -156,19 +189,21 @@ object JsonApiParser {
         fallback: VideoItem? = null,
     ): VideoDetail {
         val root = parseRoot(rawJson)
-        val arr = readArray(root, config.list)
+        val arr = fixedStructure(config.list) ?: readArray(root, config.list)
         val itemObj = (0 until arr.length()).firstNotNullOfOrNull { arr.optJSONObject(it) }
             ?: (root as? JSONObject)
             ?: JSONObject()
         val f = config.fields
-        fun field(key: String): String = f[key]?.let { readString(itemObj, it) }.orEmpty()
+        fun field(key: String): String = f[key]?.let { readMapped(itemObj, it) }.orEmpty()
 
         val id = field("id").ifBlank { fallback?.id.orEmpty() }
         val name = field("name").ifBlank { fallback?.name.orEmpty() }
-        val pic = resolveIfPresent(field("pic"), baseUrl).ifBlank { fallback?.pic.orEmpty() }
+        val picRaw = field("pic")
+        val pic = (if (isFixedMapping(f["pic"]) && !looksLikeUrl(picRaw)) picRaw else resolveIfPresent(picRaw, baseUrl))
+            .ifBlank { fallback?.pic.orEmpty() }
         val desc = stripHtmlTags(field("desc")).ifBlank { fallback?.desc.orEmpty() }
-        val playFrom = readString(itemObj, f["playFrom"] ?: "vod_play_from")
-        val playUrlRaw = readString(itemObj, f["playUrl"] ?: "vod_play_url")
+        val playFrom = readMapped(itemObj, f["playFrom"] ?: "vod_play_from")
+        val playUrlRaw = readMapped(itemObj, f["playUrl"] ?: "vod_play_url")
         val sources = if (playUrlRaw.contains("$") || playUrlRaw.contains("#")) {
             parseMacCmsPlaySources(playFrom, playUrlRaw, baseUrl)
         } else {
@@ -234,20 +269,30 @@ object JsonApiParser {
         config: JsonParseConfig,
         source: SiteSource,
         baseUrl: String,
+    ): List<VideoItem> = parseListFromArray(fixedStructure(config.list) ?: readArray(root, config.list), config, source, baseUrl)
+
+    private fun parseListFromArray(
+        arr: JSONArray,
+        config: JsonParseConfig,
+        source: SiteSource,
+        baseUrl: String,
     ): List<VideoItem> {
-        val arr = readArray(root, config.list)
         val f = config.fields
         return buildList {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                fun field(key: String): String = f[key]?.let { readString(obj, it) }.orEmpty()
+                fun field(key: String): String = f[key]?.let { readMapped(obj, it) }.orEmpty()
                 val rawId = field("id")
                 val name = field("name")
-                val pic = resolveIfPresent(field("pic"), baseUrl)
+                val picRaw = field("pic")
+                // 固定值不是链接时原样使用
+                val pic = if (isFixedMapping(f["pic"]) && !looksLikeUrl(picRaw)) picRaw else resolveIfPresent(picRaw, baseUrl)
                 val rawUrl = field("url")
                 val resolvedUrl = when {
                     rawUrl.startsWith("http://") || rawUrl.startsWith("https://") || rawUrl.startsWith("/") ->
                         resolveIfPresent(rawUrl, baseUrl)
+                    // 固定的详情地址：不被详情 URL 模板覆盖
+                    isFixedMapping(f["url"]) && rawUrl.isNotBlank() -> rawUrl
                     config.detailUrlTemplate.isNotBlank() && (rawId.isNotBlank() || rawUrl.isNotBlank()) ->
                         buildDetailUrl(source, config, rawId.ifBlank { rawUrl }, baseUrl)
                     rawUrl.isNotBlank() -> rawUrl
@@ -312,6 +357,72 @@ object JsonApiParser {
 
     private fun readArray(root: Any?, path: String): JSONArray =
         (readPath(root, path) as? JSONArray) ?: JSONArray()
+
+    private fun readArrayOrFallback(
+        root: Any?,
+        path: String,
+        defaultPath: String,
+        fallbacks: List<String>,
+    ): JSONArray {
+        val configured = readArray(root, path)
+        if (configured.length() > 0) return configured
+        val normalized = path.trim()
+        if (normalized.isNotEmpty() && normalized != defaultPath) return configured
+        for (fallback in fallbacks) {
+            val arr = readArray(root, fallback)
+            if (arr.length() > 0) return arr
+        }
+        return configured
+    }
+
+    /**
+     * 字段对应的值默认是接口字段路径。
+     * 以 ":=" 开头表示固定值（如 ":=国产"），直接返回固定内容；
+     * 路径本身以 ":=" 开头时用 "=" 转义（"=:=foo"）。普通路径行为不变。
+     */
+    private fun readMapped(root: Any?, mapping: String): String {
+        if (mapping.startsWith(FIXED_VALUE_PREFIX)) {
+            return mapping.substring(FIXED_VALUE_PREFIX.length).trim()
+        }
+        val path = if (mapping.startsWith("=" + FIXED_VALUE_PREFIX)) mapping.substring(1) else mapping
+        return readString(root, path)
+    }
+
+    /**
+     * JSON 结构字段（list / categories / categoryWorks）的固定值：
+     * 以 ":=" 开头时，后面是 JSON 字面量（数组或对象），直接作为结构，不再从接口返回里读取。
+     * 数组直接使用；对象当作只有一项的数组。解析失败或不是数组/对象时返回空数组，不抛错。
+     * 不是固定值时返回 null，调用方按原来的路径逻辑读取。
+     */
+    private fun fixedStructure(stored: String): JSONArray? {
+        if (!stored.startsWith(FIXED_VALUE_PREFIX)) return null
+        val text = stored.substring(FIXED_VALUE_PREFIX.length).trim()
+        if (text.isEmpty()) return JSONArray()
+        return try {
+            when {
+                text.startsWith("[") -> JSONArray(text)
+                text.startsWith("{") -> JSONArray().put(JSONObject(text))
+                else -> JSONArray()
+            }
+        } catch (_: Exception) {
+            JSONArray()
+        }
+    }
+
+    /** 标量结构字段（categoryName / categoryId）：固定值直接返回，否则按原来的路径逻辑读取 */
+    private fun readStructureScalar(obj: JSONObject, stored: String): String {
+        if (stored.startsWith(FIXED_VALUE_PREFIX)) {
+            return stored.substring(FIXED_VALUE_PREFIX.length).trim()
+        }
+        val path = if (stored.startsWith("=" + FIXED_VALUE_PREFIX)) stored.substring(1) else stored
+        return readString(obj, path)
+    }
+
+    private fun isFixedMapping(mapping: String?): Boolean =
+        mapping != null && mapping.startsWith(FIXED_VALUE_PREFIX)
+
+    private fun looksLikeUrl(value: String): Boolean =
+        value.startsWith("http://") || value.startsWith("https://") || value.startsWith("//") || value.startsWith("/")
 
     private fun readString(root: Any?, path: String): String {
         val value = readPath(root, path) ?: return ""

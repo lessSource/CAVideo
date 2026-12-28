@@ -300,8 +300,8 @@ private fun VideoHomeCategoryPage(
     onLoadMore: () -> Unit,
     onSelectFilter: (paramKey: String, optionId: String) -> Unit,
 ) {
-    val displayItems = if (state != null && (state.hasLoaded || state.items.isNotEmpty())) state.items else category.works
-    // 尚未加载且没有首页预览数据时显示加载中，而不是先闪一下「暂无内容」
+    val displayItems = state?.items.orEmpty()
+    // 分类第一页尚未加载时显示加载中，而不是先闪一下「暂无内容」
     val awaitingLoad = displayItems.isEmpty() && state?.hasLoaded != true && state?.error == null
     val selectedFilters = state?.selectedFilters.orEmpty()
     val gridState = rememberLazyGridState()

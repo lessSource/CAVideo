@@ -356,11 +356,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess = { homeData ->
                     if (homeData.categories.isNotEmpty() || homeData.filters.isNotEmpty()) {
                         val initialStates = homeData.categories.associate { cat ->
+                            // 首页分类里带的作品只用于「全部」页预览。
+                            // 分类页从空列表开始，等待分类接口返回第一页后再显示并允许继续翻页。
                             cat.name to VideoHomeCategoryState(
-                                items = cat.works,
+                                items = emptyList(),
                                 activeUrl = cat.url,
-                                hasLoaded = cat.works.isNotEmpty(),
-                                canLoadMore = cat.works.isNotEmpty(),
+                                hasLoaded = false,
+                                canLoadMore = false,
                             )
                         }
                         _homeState.update {
@@ -497,6 +499,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val source = activeHomeSource() ?: return
         val category = home.categories.firstOrNull { it.name == categoryName } ?: return
         val currentState = _homeState.value.categoryStates[categoryName] ?: return
+        // 分类第一页还没请求时，不能把首页预览当成第一页去请求下一页
+        if (!currentState.hasLoaded) return
         if (currentState.isLoading || currentState.isRefreshing || currentState.isLoadingMore || !currentState.canLoadMore) return
 
         val nextPage = currentState.currentPage + 1

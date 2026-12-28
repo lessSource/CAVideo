@@ -91,8 +91,6 @@ fun RuleManagerScreen(
     val pcUploaded by viewModel.pcUploadedSources.collectAsState()
 
     var showMenu by remember { mutableStateOf(false) }
-    var showAddApi by remember { mutableStateOf(false) }
-    var showImportJson by remember { mutableStateOf(false) }
     var showPcUpload by remember { mutableStateOf(false) }
     var editingSource by remember { mutableStateOf<SiteSource?>(null) }
     var domainSource by remember { mutableStateOf<SiteSource?>(null) }
@@ -190,14 +188,6 @@ fun RuleManagerScreen(
                 }
                 GlassDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                     DropdownMenuItem(
-                        text = { Text("从文件导入 v2 JSON") },
-                        leadingIcon = { Icon(Icons.Rounded.FileOpen, null) },
-                        onClick = {
-                            showMenu = false
-                            filePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
-                        },
-                    )
-                    DropdownMenuItem(
                         text = { Text("导出全部 v2 JSON") },
                         leadingIcon = { Icon(Icons.Rounded.IosShare, null) },
                         enabled = sources.isNotEmpty(),
@@ -242,8 +232,9 @@ fun RuleManagerScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            QuickAction("粘贴导入", Icons.Rounded.UploadFile, AccentCyan, Modifier.weight(1f)) { showImportJson = true }
-            QuickAction("新增站点", Icons.Rounded.Add, AccentIndigo, Modifier.weight(1f)) { showAddApi = true }
+            QuickAction("文件导入", Icons.Rounded.FileOpen, AccentCyan, Modifier.weight(1f)) {
+                filePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+            }
             QuickAction("电脑上传", Icons.Rounded.Wifi, AccentEmerald, Modifier.weight(1f)) { startPcUpload() }
         }
 
@@ -251,11 +242,11 @@ fun RuleManagerScreen(
             EmptyStateCard(
                 icon = Icons.Rounded.Public,
                 title = "还没有站点源",
-                subtitle = "支持导入 WorkBench 导出的 Site Source v2 JSON，或直接添加苹果 CMS / 自定义 JSON 采集接口。",
-                primaryActionLabel = "新增 MacCMS / JSON 站点",
-                onPrimaryAction = { showAddApi = true },
-                secondaryActionLabel = "粘贴 v2 JSON 导入",
-                onSecondaryAction = { showImportJson = true },
+                subtitle = "支持从文件导入 WorkBench 导出的 Site Source v2 JSON，或通过电脑上传。",
+                primaryActionLabel = "文件导入",
+                onPrimaryAction = { filePicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                secondaryActionLabel = "电脑上传",
+                onSecondaryAction = { startPcUpload() },
             )
         } else {
             LazyColumn(
@@ -287,23 +278,6 @@ fun RuleManagerScreen(
                 }
             }
         }
-    }
-
-    if (showAddApi) {
-        AddApiSourceDialog(
-            onAddMacCms = { name, baseUrl, mode -> viewModel.addMacCmsSource(name, baseUrl, mode) },
-            onAddJson = { name, baseUrl, listPath, cats, tpl, mode ->
-                viewModel.addJsonSource(name, baseUrl, listPath, cats, tpl, mode)
-            },
-            onDismiss = { showAddApi = false },
-        )
-    }
-
-    if (showImportJson) {
-        ImportJsonDialog(
-            onImport = { raw, replace -> viewModel.importSourcesFromJson(raw, replace) },
-            onDismiss = { showImportJson = false },
-        )
     }
 
     domainSource?.let { src ->
