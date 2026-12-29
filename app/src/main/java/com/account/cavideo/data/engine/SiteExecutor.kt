@@ -13,6 +13,8 @@ import com.account.cavideo.data.model.VideoItem
 import com.account.cavideo.util.DebugLog
 import com.account.cavideo.util.debugPrint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 data class SiteTestResult(
@@ -167,13 +169,18 @@ object SiteExecutor {
         item: VideoItem,
         userAgent: String = AppSettings.DEFAULT_UA,
     ): Result<VideoDetail> = runCatching {
+        coroutineScope {
+        val extraDeferred = source.endpoint(SiteEndpointType.DETAIL)?.extraRequest?.let { extra ->
+            async(Dispatchers.IO) { fetchDetailExtraSources(source, extra, item, userAgent) }
+        }
         val ep = source.endpoint(SiteEndpointType.DETAIL)
             ?: error("站点「${source.name}」未配置详情端点")
         val useOverrideUrl = ep.parse.type == SiteParseType.HTML && item.url.isNotBlank()
+        val detailId = detailRequestId(item)
         val built = SiteRequestBuilder.build(
             source = source,
             endpoint = ep,
-            params = mapOf("id" to item.id, "url" to item.url),
+            params = mapOf("id" to detailId, "vod_id" to detailId, "url" to item.url),
             overrideUrl = if (useOverrideUrl) item.url else null,
             defaultUserAgent = userAgent,
         )
@@ -197,14 +204,70 @@ object SiteExecutor {
                 }
             }
         }
+        val extraSources = extraDeferred?.await().orEmpty()
+        val merged = if (extraSources.isEmpty()) detail else detail.copy(
+            sources = detail.sources + extraSources,
+            episodes = detail.episodes + extraSources.flatMap { it.episodes },
+            playUrl = detail.playUrl.ifBlank { extraSources.firstNotNullOfOrNull { it.episodes.firstOrNull()?.url }.orEmpty() },
+        )
         DebugLog.d(
             TAG,
             "${source.id}.detail url=${fetch.finalUrl} status=${fetch.statusCode} " +
-                "elapsed=${fetch.elapsedMs}ms sources=${detail.sources.size}",
+                "elapsed=${fetch.elapsedMs}ms sources=${merged.sources.size} extraSources=${extraSources.size}",
         )
-        detail
+        merged
+        }
     }.onFailure { e ->
         DebugLog.e(TAG, "${source.id}.detail 失败: ${e.message}", e)
+    }
+
+    /**
+     * 请求详情附加接口并解析成播放线路。任何失败都返回空列表，不影响主详情。
+     * 占位符使用与主详情相同的 id / url；${vod_id} 等同于 ${id}。
+     */
+    private suspend fun fetchDetailExtraSources(
+        source: SiteSource,
+        extra: com.account.cavideo.data.model.DetailExtraRequest,
+        item: VideoItem,
+        userAgent: String,
+    ): List<com.account.cavideo.data.model.PlaySource> = try {
+        val id = detailRequestId(item)
+        val extraEndpoint = SiteEndpoint(
+            request = extra.request.copy(accept = extra.request.accept.ifBlank { "json" }),
+            parse = com.account.cavideo.data.model.SiteParse(type = SiteParseType.JSON),
+        )
+        val built = SiteRequestBuilder.build(
+            source = source,
+            endpoint = extraEndpoint,
+            params = mapOf("id" to id, "vod_id" to id, "url" to item.url),
+            defaultUserAgent = userAgent,
+        )
+        val fetch = WebParserHttpClient.fetchBuiltRequest(built)
+        if (fetch.statusCode >= 400) {
+            DebugLog.d(TAG, "${source.id}.detail extra url=${fetch.finalUrl} status=${fetch.statusCode}，忽略附加线路")
+            emptyList()
+        } else {
+            val sources = withContext(Dispatchers.Default) {
+                JsonApiParser.parseDetailExtraSources(fetch.html, extra, fetch.finalUrl)
+            }
+            DebugLog.d(TAG, "${source.id}.detail extra url=${fetch.finalUrl} status=${fetch.statusCode} sources=${sources.size}")
+            sources
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        DebugLog.d(TAG, "${source.id}.detail 附加请求失败，仅显示主详情线路: ${e.message}")
+        emptyList()
+    }
+
+    /** 详情请求使用的影片 id：优先列表项 id；id 为空或本身是链接时，从详情地址的 vod_id / id 参数读取 */
+    private fun detailRequestId(item: VideoItem): String {
+        val rawId = item.id.trim()
+        if (rawId.isNotBlank() && !rawId.startsWith("http://") && !rawId.startsWith("https://")) return rawId
+        val fromUrl = listOf(item.url, rawId).firstNotNullOfOrNull { candidate ->
+            Regex("[?&](?:vod_id|id)=([^&#]+)").find(candidate)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+        }
+        return fromUrl ?: rawId
     }
 
     suspend fun fetchPlayerPage(

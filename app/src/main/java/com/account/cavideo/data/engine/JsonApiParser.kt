@@ -264,6 +264,49 @@ object JsonApiParser {
         }
     }
 
+    /**
+     * 解析详情附加请求的响应：列表里每一项是一条播放线路。
+     * 线路名优先用 sourceName 字段（如 site_name）；播放串含 $ 或 # 时按 MacCMS 选集格式解析，
+     * 一项里有多组 $$$ 线路时，线路名写成「site_name-组名」。
+     */
+    fun parseDetailExtraSources(
+        rawJson: String,
+        extra: com.account.cavideo.data.model.DetailExtraRequest,
+        baseUrl: String,
+    ): List<PlaySource> {
+        val root = parseRoot(rawJson)
+        val listPath = extra.list.trim().ifBlank { "data" }
+        val list = (readPath(root, listPath) as? JSONArray) ?: (root as? JSONArray) ?: JSONArray()
+        val result = mutableListOf<PlaySource>()
+        for (i in 0 until list.length()) {
+            val obj = list.optJSONObject(i) ?: continue
+            val siteName = readString(obj, extra.sourceName.trim().ifBlank { "site_name" })
+            val playUrl = readString(obj, extra.playUrl.trim().ifBlank { "vod_play_url" })
+            val playFrom = if (extra.playFrom.isBlank()) "" else readString(obj, extra.playFrom.trim())
+            if (playUrl.isBlank()) continue
+            if (playUrl.contains("$") || playUrl.contains("#")) {
+                val parsed = parseMacCmsPlaySources(playFrom, playUrl, baseUrl)
+                if (parsed.size == 1) {
+                    val only = parsed.first()
+                    result.add(if (siteName.isNotBlank()) only.renamed(siteName) else only)
+                } else {
+                    parsed.forEach { source ->
+                        result.add(if (siteName.isNotBlank()) source.renamed("$siteName-${source.name}") else source)
+                    }
+                }
+                continue
+            }
+            val direct = resolveIfPresent(playUrl, baseUrl)
+            if (direct.isBlank()) continue
+            val name = siteName.ifBlank { playFrom }.ifBlank { "线路 ${result.size + 1}" }
+            result.add(PlaySource(name, listOf(EpisodeItem(name = "正片", url = direct, lineName = name))))
+        }
+        return result
+    }
+
+    private fun PlaySource.renamed(newName: String): PlaySource =
+        copy(name = newName, episodes = episodes.map { it.copy(lineName = newName) })
+
     private fun parseListFromRoot(
         root: Any?,
         config: JsonParseConfig,
@@ -293,7 +336,7 @@ object JsonApiParser {
                         resolveIfPresent(rawUrl, baseUrl)
                     // 固定的详情地址：不被详情 URL 模板覆盖
                     isFixedMapping(f["url"]) && rawUrl.isNotBlank() -> rawUrl
-                    config.detailUrlTemplate.isNotBlank() && (rawId.isNotBlank() || rawUrl.isNotBlank()) ->
+                    usableDetailUrlTemplate(config) && (rawId.isNotBlank() || rawUrl.isNotBlank()) ->
                         buildDetailUrl(source, config, rawId.ifBlank { rawUrl }, baseUrl)
                     rawUrl.isNotBlank() -> rawUrl
                     else -> ""
@@ -317,6 +360,18 @@ object JsonApiParser {
                 )
             }
         }
+    }
+
+    /**
+     * 详情 URL 模板应是地址，例如 /detail/${id}。
+     * 如果填的是字段名本身（如 vod_id），不能把它当成相对路径拼到域名后面。
+     */
+    private fun usableDetailUrlTemplate(config: JsonParseConfig): Boolean {
+        val tpl = config.detailUrlTemplate.trim()
+        if (tpl.isBlank()) return false
+        if (tpl.contains('{') || tpl.contains('/') || tpl.contains('?') || tpl.contains(':') || tpl.contains('.')) return true
+        val fieldNames = config.fields.values.map { it.trim() }.filter { it.isNotBlank() && !it.startsWith(":=") }
+        return tpl !in fieldNames
     }
 
     private fun buildDetailUrl(

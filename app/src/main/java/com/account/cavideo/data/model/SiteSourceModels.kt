@@ -275,6 +275,56 @@ enum class ListLayoutType {
     }
 }
 
+/**
+ * 详情附加请求：详情页除主详情接口外，再请求一个返回播放线路的接口，
+ * 把附加接口的线路追加到主详情线路后面。附加请求失败不影响主详情。
+ */
+data class DetailExtraRequest(
+    val request: SiteRequest = SiteRequest(),
+    /** 附加响应里的线路列表路径 */
+    val list: String = "data",
+    /** 线路名称字段 */
+    val sourceName: String = "site_name",
+    /** 播放串字段（MacCMS 格式 name$url#name$url$$$...） */
+    val playUrl: String = "vod_play_url",
+    /** 播放串内多组线路时的线路名字段；为空时不读取 */
+    val playFrom: String = "vod_play_from",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("request", request.toJson())
+        put("list", list.ifBlank { "data" })
+        put("sourceName", sourceName.ifBlank { "site_name" })
+        put("playUrl", playUrl.ifBlank { "vod_play_url" })
+        if (playFrom.isNotBlank()) put("playFrom", playFrom)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): DetailExtraRequest? {
+            if (obj == null) return null
+            val request = SiteRequest.fromJson(obj.optJSONObject("request"))
+            if (request.path.isBlank() || request.path == "/") {
+                // 兼容直接把请求字段写在 extraRequest 上的写法
+                val flatPath = obj.optString("path", "").trim()
+                if (flatPath.isBlank()) return null
+                return DetailExtraRequest(
+                    request = SiteRequest.fromJson(obj),
+                    list = obj.optString("list", "data").trim().ifBlank { "data" },
+                    sourceName = obj.optString("sourceName", "site_name").trim().ifBlank { "site_name" },
+                    playUrl = obj.optString("playUrl", "vod_play_url").trim().ifBlank { "vod_play_url" },
+                    playFrom = if (obj.has("playFrom")) obj.optString("playFrom", "").trim() else "vod_play_from",
+                )
+            }
+            return DetailExtraRequest(
+                request = request,
+                list = obj.optString("list", "data").trim().ifBlank { "data" },
+                sourceName = obj.optString("sourceName", "site_name").trim().ifBlank { "site_name" },
+                playUrl = obj.optString("playUrl", "vod_play_url").trim().ifBlank { "vod_play_url" },
+                playFrom = if (obj.has("playFrom")) obj.optString("playFrom", "").trim() else "vod_play_from",
+            )
+        }
+    }
+}
+
 data class SiteEndpoint(
     val request: SiteRequest = SiteRequest(),
     val ruleKey: String = "",
@@ -291,6 +341,8 @@ data class SiteEndpoint(
      * 其他值（如 list）：直接用打开详情时列表传过来的 pic。
      */
     val backdropPic: String = "",
+    /** 详情附加请求；为空时详情只请求主接口 */
+    val extraRequest: DetailExtraRequest? = null,
 ) {
     fun effectiveSearchable(defaultSearchable: Boolean): Boolean = searchable ?: defaultSearchable
 
@@ -313,6 +365,7 @@ data class SiteEndpoint(
         if (categoryFilterMap.isNotEmpty()) put("categoryFilterMap", JSONObject(categoryFilterMap))
         if (defaultFilterGroup.isNotBlank()) put("defaultFilterGroup", defaultFilterGroup)
         if (backdropPic.isNotBlank()) put("backdropPic", backdropPic)
+        if (extraRequest != null) put("extraRequest", extraRequest.toJson())
     }
 
     companion object {
@@ -334,6 +387,7 @@ data class SiteEndpoint(
                 categoryFilterMap = jsonToStringMap(obj.optJSONObject("categoryFilterMap")),
                 defaultFilterGroup = obj.optString("defaultFilterGroup", "").trim(),
                 backdropPic = obj.optString("backdropPic", "").trim(),
+                extraRequest = DetailExtraRequest.fromJson(obj.optJSONObject("extraRequest")),
             )
         }
     }

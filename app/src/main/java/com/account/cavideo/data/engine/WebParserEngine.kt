@@ -101,7 +101,17 @@ object WebParserEngine {
             return "$scheme:$value"
         }
         return runCatching {
-            URI(baseUrl).resolve(value).toString()
+            val base = URI(baseUrl)
+            // Android 的 URI.resolve 在 base 没有路径时不会补 "/"，
+            // 相对地址 vod_id 会变成 https://hostvod_id。桌面 Java 会补上斜杠。
+            val basePath = base.path.orEmpty()
+            val relativePath = !value.startsWith("/") && !value.startsWith("?") && !value.startsWith("#")
+            if (basePath.isEmpty() && relativePath && base.scheme != null && base.rawAuthority != null) {
+                val resolved = base.resolve("/$value").toString()
+                resolved
+            } else {
+                base.resolve(value).toString()
+            }
         }.getOrDefault(value)
     }
 

@@ -1092,7 +1092,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val targetId = explicitSourceId?.takeIf { it.isNotBlank() }
             ?: item.sourceRuleId.takeIf { it.isNotBlank() }
             ?: item.groupLabel
+        val itemSource = _sources.value.firstOrNull { it.id == targetId }
         val source = _sources.value.firstOrNull { it.id == targetId && it.hasEndpoint(SiteEndpointType.DETAIL) }
+            ?: itemSource?.let { origin ->
+                // 列表源没有详情端点时，优先用同一站点（相同 BaseURL）上配置了详情的源，
+                // 避免落到另一个站点的详情页，并把列表项地址当成那个站点的详情地址。
+                _sources.value.firstOrNull {
+                    it.enabled && it.id != origin.id && it.hasEndpoint(SiteEndpointType.DETAIL) &&
+                        sameSiteHost(it.baseUrl, origin.baseUrl)
+                }
+            }
             ?: _sources.value.firstOrNull { it.enabled && it.hasEndpoint(SiteEndpointType.DETAIL) }
         if (source != null) syncRuleMode(source.mode)
 
@@ -1580,6 +1589,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _favorites.value = updated
         showToast(if (exists) "已取消收藏" else "已加入追剧收藏")
         viewModelScope.launch(Dispatchers.IO) { repo.saveFavorites(updated) }
+    }
+
+
+    private fun sameSiteHost(left: String, right: String): Boolean {
+        fun hostOf(raw: String): String {
+            val value = raw.trim()
+            if (value.isEmpty()) return ""
+            val uri = runCatching { java.net.URI(value) }.getOrNull()
+            return uri?.host?.lowercase().orEmpty().ifBlank { value.lowercase() }
+        }
+        val a = hostOf(left)
+        val b = hostOf(right)
+        return a.isNotBlank() && a == b
     }
 
     private fun recordHistoryEntry(
