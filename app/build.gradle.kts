@@ -60,6 +60,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.okhttp)
+    implementation(libs.gson)
     implementation(libs.jsoup)
     implementation(libs.coil.compose)
     implementation(libs.media3.exoplayer)

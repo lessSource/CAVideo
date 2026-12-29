@@ -14,7 +14,43 @@ class TvboxConfigStore(context: Context) {
 
     init {
         migrateLegacy()
+        seedPresets()
     }
+
+    /** 每个预设只自动加入一次；只追加到列表末尾，不切换当前连接。 */
+    private fun seedPresets() {
+        val seeded = prefs.getStringSet(KEY_SEEDED, emptySet())?.toSet().orEmpty()
+        val known = TvboxPresets.all.map { it.url }
+        if (seeded.containsAll(known)) return
+        val connections = loadConnections()
+        val added = TvboxPresets.pending(connections, seeded)
+        prefs.edit()
+            .putString(KEY_CONNECTIONS, JSONArray(connections + added).toString())
+            .putStringSet(KEY_SEEDED, seeded + known)
+            .apply()
+    }
+
+    /** 上次播放的线路与集数，只保留最近若干条。 */
+    fun loadPlayRecord(url: String, siteKey: String, vodId: String): String =
+        playRecords().firstOrNull { it.first == recordKey(url, siteKey, vodId) }?.second.orEmpty()
+
+    fun savePlayRecord(url: String, siteKey: String, vodId: String, record: String) {
+        val key = recordKey(url, siteKey, vodId)
+        val next = (listOf(key to record) + playRecords().filter { it.first != key }).take(MAX_PLAY_RECORDS)
+        val arr = JSONArray()
+        next.forEach { arr.put(JSONArray().put(it.first).put(it.second)) }
+        prefs.edit().putString(KEY_PLAY_RECORDS, arr.toString()).apply()
+    }
+
+    private fun playRecords(): List<Pair<String, String>> {
+        val arr = runCatching { JSONArray(prefs.getString(KEY_PLAY_RECORDS, "[]").orEmpty()) }.getOrNull()
+            ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONArray(i)?.let { it.optString(0) to it.optString(1) }
+        }
+    }
+
+    private fun recordKey(url: String, siteKey: String, vodId: String) = id(url + "\n" + siteKey + "\n" + vodId)
 
     /** 旧版只存一个地址：把它变成已保存连接之一，旧的选中/隐藏/搜索记录归到这个连接下 */
     private fun migrateLegacy() {
@@ -114,6 +150,9 @@ class TvboxConfigStore(context: Context) {
     private fun id(url: String): String = TvboxNetGuard.sha256(url.trim().toByteArray()).take(16)
 
     private companion object {
+        const val KEY_PLAY_RECORDS = "tvbox_play_records"
+        const val MAX_PLAY_RECORDS = 100
+        const val KEY_SEEDED = "tvbox_seeded_presets"
         const val KEY_CONNECTIONS = "tvbox_connections"
         const val KEY_CURRENT = "tvbox_current_connection"
     }

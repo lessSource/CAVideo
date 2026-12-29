@@ -43,10 +43,17 @@ class JarSpiderLoader(private val appContext: Context) {
 
     fun getOrCreate(siteKey: String, api: String, ext: String, jarSpec: String): Spider {
         ensureProxy()
-        val cacheKey = TvboxNetGuard.sha256(jarSpec.toByteArray()) + "|" + siteKey
-        spiders[cacheKey]?.let { return it }
+        val jarKey = TvboxNetGuard.sha256(jarSpec.toByteArray())
+        val cacheKey = jarKey + "|" + siteKey + "|" + api + "|" + ext.hashCode()
+        spiders[cacheKey]?.let {
+            recentJarKey = jarKey
+            return it
+        }
         synchronized(this) {
-            spiders[cacheKey]?.let { return it }
+            spiders[cacheKey]?.let {
+                recentJarKey = jarKey
+                return it
+            }
             val spider = createSpider(siteKey, api, ext, jarSpec)
             spiders[cacheKey] = spider
             return spider
@@ -81,7 +88,7 @@ class JarSpiderLoader(private val appContext: Context) {
         val className = "com.github.catvod.spider." + api.removePrefix("csp_")
         val spider = try {
             loader.loadClass(className).getDeclaredConstructor().newInstance() as Spider
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             throw IllegalStateException(
                 "加载爬虫类失败 " + className + "：" + (e.cause?.message ?: e.message),
                 e,
@@ -90,7 +97,8 @@ class JarSpiderLoader(private val appContext: Context) {
         spider.siteKey = siteKey
         try {
             spider.init(appContext.applicationContext, ext)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            Log.e(TAG, "spider init failed api=" + api + " site=" + siteKey, e)
             val detail = e.cause?.message ?: e.message ?: e.javaClass.simpleName
             throw IllegalStateException(
                 "爬虫初始化失败（" + api + "）：" + detail +
@@ -104,14 +112,27 @@ class JarSpiderLoader(private val appContext: Context) {
     private fun openTrustedJar(jaKey: String, jarSpec: String): DexClassLoader {
         val file = resolveJarFile(jaKey, jarSpec)
         val loader = openDex(file)
-        try {
-            val initClz = loader.loadClass("com.github.catvod.spider.Init")
-            initClz.getMethod("init", Context::class.java)
-                .invoke(null, appContext.applicationContext)
-        } catch (e: Exception) {
-            throw IllegalStateException("爬虫 Init 失败：" + (e.cause?.message ?: e.message), e)
-        }
+        // 先就绪代理，再执行 Init：部分 jar 在 Init 里就会读取代理端口
+        injectProxyPort(loader)
         bindProxyMethod(jaKey, loader)
+        recentJarKey = jaKey
+        val initMethod = try {
+            loader.loadClass("com.github.catvod.spider.Init").getMethod("init", Context::class.java)
+        } catch (e: ClassNotFoundException) {
+            Log.w(TAG, "no spider.Init in jar")
+            null
+        } catch (e: NoSuchMethodException) {
+            Log.w(TAG, "no Init.init(Context) in jar")
+            null
+        }
+        try {
+            initMethod?.invoke(null, appContext.applicationContext)
+        } catch (e: Throwable) {
+            val cause = e.cause ?: e
+            Log.e(TAG, "spider Init failed", cause)
+            proxyMethods.remove(jaKey)
+            throw IllegalStateException("爬虫 Init 失败：" + (cause.message ?: cause.javaClass.simpleName), cause)
+        }
         injectProxyPort(loader)
         return loader
     }
@@ -120,8 +141,8 @@ class JarSpiderLoader(private val appContext: Context) {
         try {
             val clz = loader.loadClass("com.github.catvod.spider.Proxy")
             proxyMethods[jaKey] = clz.getMethod("proxy", Map::class.java)
-        } catch (e: Exception) {
-            Log.w(TAG, "no spider.Proxy in jar: " + e.message)
+        } catch (e: Throwable) {
+            Log.w(TAG, "no spider.Proxy in jar: " + e)
         }
     }
 
@@ -142,7 +163,7 @@ class JarSpiderLoader(private val appContext: Context) {
         return try {
             method.invoke(null, params) as? Array<Any>
         } catch (e: Exception) {
-            Log.e(TAG, "proxyInvoke failed", e)
+            Log.e(TAG, "proxyInvoke failed do=" + params["do"], e.cause ?: e)
             throw e
         }
     }

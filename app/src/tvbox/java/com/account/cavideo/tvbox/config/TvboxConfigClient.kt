@@ -41,19 +41,50 @@ object TvboxConfigClient {
             throw TvboxConfigException(e.message ?: "配置地址不合法")
         }
         val url = safe.toHttpUrlOrNull() ?: throw TvboxConfigException("地址格式不正确")
-        val first = runCatching { fetch(url, userAgent.ifBlank { AppSettings.DEFAULT_UA }).parsed() }
-        first.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
-        if (first.isSuccess) return@withContext first.getOrThrow()
-        runCatching { fetch(url, TVBOX_UA).parsed() }.getOrElse { throw first.exceptionOrNull()!! }
+        loadWithFallback(userAgent.ifBlank { AppSettings.DEFAULT_UA }) { ua -> fetch(url, ua).parsed() }
     }
 
+    /**
+     * 先用 okhttp UA 请求：多数 TVBox 配置源只对 okhttp 返回真正的配置，对浏览器 UA 返回网页。
+     * 失败或解析不出配置时，再用自定义 UA 试一次。两次都失败时把两个原因都报出来。
+     */
+    internal fun <T> loadWithFallback(fallbackUa: String, attempt: (String) -> T): T {
+        val primary = try {
+            return attempt(TVBOX_UA)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            e
+        }
+        if (fallbackUa.isBlank() || fallbackUa == TVBOX_UA) throw primary
+        try {
+            return attempt(fallbackUa)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val a = reason(primary)
+            val b = reason(e)
+            val merged = TvboxConfigException(
+                if (a == b) a else a + "（备用 UA 重试也失败：" + b + "）",
+            )
+            merged.initCause(primary)
+            merged.addSuppressed(e)
+            throw merged
+        }
+    }
+
+    private fun reason(e: Throwable): String = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+
     private class Fetched(val bytes: ByteArray, val finalUrl: String) {
-        fun parsed() = Loaded(
-            config = TvboxConfigParser.parse(bytes),
-            rawJson = String(bytes, Charsets.UTF_8),
-            finalUrl = finalUrl,
-            cleartext = TvboxNetGuard.isCleartextHttp(finalUrl),
-        )
+        fun parsed(): Loaded {
+            val decoded = TvboxConfigParser.decode(bytes, finalUrl)
+            return Loaded(
+                config = decoded.config,
+                rawJson = decoded.json,
+                finalUrl = finalUrl,
+                cleartext = TvboxNetGuard.isCleartextHttp(finalUrl),
+            )
+        }
     }
 
     private fun fetch(url: okhttp3.HttpUrl, userAgent: String): Fetched {
@@ -77,5 +108,5 @@ object TvboxConfigClient {
         }
     }
 
-    private const val TVBOX_UA = "okhttp/4.12.0"
+    internal const val TVBOX_UA = "okhttp/4.12.0"
 }

@@ -1,5 +1,6 @@
 package com.account.cavideo.tvbox.ui
 
+import com.account.cavideo.tvbox.config.TvboxPresets
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -157,6 +158,20 @@ fun TvboxManageScreen(
                         .padding(4.dp),
                 )
             }
+            items(TvboxPresets.all, key = { "preset:" + it.url }) { preset ->
+                Text(
+                    "预设：" + preset.name + "  " + preset.url,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = !hub.configLoading) {
+                            focusManager.clearFocus()
+                            viewModel.usePreset(preset.url)
+                        }
+                        .padding(4.dp),
+                )
+            }
             hub.configError?.let { err ->
                 item { Text(err, color = MaterialTheme.colorScheme.error) }
             }
@@ -180,7 +195,7 @@ fun TvboxManageScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                conn,
+                                TvboxPresets.nameOf(conn).let { if (it.isEmpty()) conn else it + " · " + conn },
                                 modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,

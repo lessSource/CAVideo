@@ -1,5 +1,7 @@
 package com.account.cavideo.tvbox.ui
 
+import com.account.cavideo.tvbox.spider.SpiderVod
+import com.account.cavideo.tvbox.spider.PlayPicker
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -97,19 +99,15 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 /**
- * 影视仓自用播放页。
- * 竖屏：视频按 16:9 放在上半部分，标题、线路、选集在下方；横屏：视频全屏，选集从右侧滑出。
+ * 影视仓自用播放页。点影片直接进入，详情和播放地址由 ViewModel 拉取。
+ * 竖屏：视频按 16:9 放在上半部分，影片信息、线路、选集在下方；横屏：视频全屏，选集从右侧滑出。
  * 横竖屏共用同一棵组合树，视频视图不重建，切换时保持进度。
  */
 @OptIn(UnstableApi::class)
 @Composable
 fun TvboxPlayerScreen(
     viewModel: TvboxBrowseViewModel,
-    url: String,
-    headerJson: String,
-    title: String,
     onBack: () -> Unit,
-    onSwitchEpisode: (flag: String, episodes: List<SpiderEpisode>, index: Int, title: String) -> Unit,
 ) {
     val play by viewModel.play.collectAsState()
     val detail by viewModel.detail.collectAsState()
@@ -117,9 +115,13 @@ fun TvboxPlayerScreen(
     val activity = remember(context) { context.findActivity() }
     val hostView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var currentUrl by remember { mutableStateOf(url) }
-    var currentHeaders by remember { mutableStateOf(headerJson) }
-    var currentTitle by remember { mutableStateOf(title) }
+    val currentUrl = play.playUrl.orEmpty()
+    val currentHeaders = play.headerJson
+    val info = detail.vod ?: detail.preview
+    val vodName = info?.vodName.orEmpty()
+    val currentTitle = play.title.ifBlank { vodName }
+    val preparing = detail.loading || play.loading
+    var showInfo by rememberSaveable { mutableStateOf(false) }
     var showEpisodes by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -133,16 +135,6 @@ fun TvboxPlayerScreen(
     val playerView = remember { arrayOfNulls<PlayerView>(1) }
     val playerHolder = remember { arrayOfNulls<ViewGroup>(1) }
 
-    LaunchedEffect(play.playUrl) {
-        val next = play.playUrl
-        if (!next.isNullOrBlank() && next != currentUrl) {
-            currentUrl = next
-            currentHeaders = play.headerJson
-            currentTitle = play.title.ifBlank { currentTitle }
-            viewModel.consumePlayUrl()
-        }
-    }
-
     val headers = remember(currentHeaders) { parseHeaders(currentHeaders) }
     val player = remember(currentUrl, currentHeaders) {
         val factory = DefaultHttpDataSource.Factory()
@@ -152,9 +144,11 @@ fun TvboxPlayerScreen(
             .setMediaSourceFactory(DefaultMediaSourceFactory(factory))
             .build()
             .also {
-                it.setMediaItem(tvboxMediaItem(currentUrl))
-                it.prepare()
-                it.playWhenReady = true
+                if (currentUrl.isNotBlank()) {
+            it.setMediaItem(tvboxMediaItem(currentUrl))
+            it.prepare()
+            it.playWhenReady = true
+        }
             }
     }
     DisposableEffect(player) {
@@ -163,7 +157,7 @@ fun TvboxPlayerScreen(
         onDispose { player.release() }
     }
     LaunchedEffect(player, retryToken) {
-        if (retryToken > 0) {
+        if (retryToken > 0 && currentUrl.isNotBlank()) {
             playbackError = null
             player.setMediaItem(tvboxMediaItem(currentUrl))
             player.prepare()
@@ -171,7 +165,7 @@ fun TvboxPlayerScreen(
         }
     }
 
-    val vodName = currentTitle.substringBefore(" · ")
+
     val episodes = play.episodes
     val hasNext = play.episodeIndex + 1 < episodes.size
     val latestNext by rememberUpdatedState(hasNext)
@@ -179,7 +173,7 @@ fun TvboxPlayerScreen(
         val index = play.episodeIndex + 1
         if (index < episodes.size) {
             showEpisodes = false
-            onSwitchEpisode(play.flag, episodes, index, vodName + " · " + episodes[index].name)
+            viewModel.resolvePlay(play.flag, episodes, index, PlayPicker.title(vodName, episodes[index].name))
         }
     }
     val latestPlayNext by rememberUpdatedState(playNext)
@@ -267,17 +261,13 @@ fun TvboxPlayerScreen(
     val lines = detail.vod?.playFrom.orEmpty()
     val switchEpisode: (String, List<SpiderEpisode>, Int) -> Unit = { flag, eps, index ->
         showEpisodes = false
-        onSwitchEpisode(flag, eps, index, vodName + " · " + eps[index].name)
+        viewModel.resolvePlay(flag, eps, index, PlayPicker.title(vodName, eps[index].name))
     }
     val switchLine: (Int) -> Unit = { index ->
-        val name = lines.getOrNull(index).orEmpty()
-        val eps = detail.vod?.playUrls?.getOrNull(index).orEmpty()
-        if (name.isNotBlank() && name != play.flag && eps.isNotEmpty()) {
-            viewModel.selectPlayFrom(index)
-            switchEpisode(name, eps, play.episodeIndex.coerceIn(0, eps.lastIndex))
-        }
+        showEpisodes = false
+        viewModel.switchLine(index)
     }
-    val shownError = play.error ?: playbackError
+    val shownError = detail.error ?: play.error ?: playbackError
 
     Column(
         modifier = Modifier
@@ -323,7 +313,8 @@ fun TvboxPlayerScreen(
                         },
                         update = { view ->
                             if (!leaving) view.player = player
-                            view.setFullscreenButtonState(landscape)
+                            view.useController = currentUrl.isNotBlank()
+                        view.setFullscreenButtonState(landscape)
                             view.setFullscreenButtonClickListener { toFullscreen -> forcedLandscape = toFullscreen }
                         },
                         onRelease = {
@@ -335,7 +326,7 @@ fun TvboxPlayerScreen(
                 }
 
                 // 顶部：返回、标题、选集。跟随控制条一起显示和隐藏
-                if (controlsVisible || shownError != null || play.loading) {
+                if (controlsVisible || shownError != null || preparing || currentUrl.isBlank()) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -363,7 +354,7 @@ fun TvboxPlayerScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                         )
-                        if (landscape && episodes.size > 1) {
+                        if (landscape && (episodes.size > 1 || lines.size > 1)) {
                             Text(
                                 "选集",
                                 color = Color.White,
@@ -378,14 +369,14 @@ fun TvboxPlayerScreen(
                     }
                 }
 
-                if (play.loading) {
+                if (preparing) {
                     Column(
                         modifier = Modifier.align(Alignment.Center),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         CircularProgressIndicator(color = Color.White)
-                        Text("正在获取播放地址…", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                        Text(if (detail.loading) "正在获取影片信息…" else "正在获取播放地址…", color = Color.White, style = MaterialTheme.typography.bodySmall)
                     }
                 } else if (shownError != null) {
                     Column(
@@ -407,8 +398,9 @@ fun TvboxPlayerScreen(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OverlayButton("重试") {
-                                if (playbackError != null && play.error == null) retryToken++
-                                else onSwitchEpisode(play.flag, episodes, play.episodeIndex, currentTitle)
+                                if (detail.error != null) viewModel.retryDetail()
+                            else if (playbackError != null && play.error == null) retryToken++
+                            else viewModel.resolvePlay(play.flag, episodes, play.episodeIndex, currentTitle)
                             }
                             if (hasNext) OverlayButton("下一集", onClick = playNext)
                         }
@@ -483,7 +475,7 @@ fun TvboxPlayerScreen(
                                     .padding(start = 8.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .clickable(enabled = !play.loading, onClick = playNext)
+                                    .clickable(onClick = playNext)
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -494,22 +486,76 @@ fun TvboxPlayerScreen(
                         }
                     }
                 }
+                if (info != null) {
+                    item { VodInfoSection(info, expanded = showInfo, onToggle = { showInfo = !showInfo }) }
+                }
                 shownError?.let { err -> item { Text(err, color = MaterialTheme.colorScheme.error) } }
-                item {
-                    EpisodeSection(
-                        lines = lines,
-                        currentFlag = play.flag,
-                        episodes = episodes,
-                        selectedIndex = play.episodeIndex,
-                        reverse = reverseEpisodes,
-                        enabled = !play.loading,
-                        onToggleReverse = { reverseEpisodes = !reverseEpisodes },
-                        onSelectLine = switchLine,
-                        onSelect = { switchEpisode(play.flag, episodes, it) },
-                    )
+                if (detail.vod != null && episodes.isNotEmpty()) {
+                    item {
+                        EpisodeSection(
+                            lines = lines,
+                            currentFlag = play.flag,
+                            episodes = episodes,
+                            selectedIndex = play.episodeIndex,
+                            reverse = reverseEpisodes,
+                            enabled = true,
+                            onToggleReverse = { reverseEpisodes = !reverseEpisodes },
+                            onSelectLine = switchLine,
+                            onSelect = { switchEpisode(play.flag, episodes, it) },
+                        )
+                    }
                 }
             }
         }
+        }
+    }
+}
+
+/** 竖屏播放器下方的影片信息，简介默认收起，点一下展开。 */
+@Composable
+private fun VodInfoSection(vod: SpiderVod, expanded: Boolean, onToggle: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable(onClick = onToggle)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TvboxPoster(
+                url = vod.vodPic,
+                portraitPlaceholder = true,
+                modifier = Modifier
+                    .width(76.dp)
+                    .height(106.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                val meta = listOf(vod.vodYear, vod.vodArea, vod.vodRemarks).filter { it.isNotBlank() }.joinToString(" · ")
+                if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall)
+                if (vod.vodDirector.isNotBlank()) {
+                    Text("导演：" + vod.vodDirector, style = MaterialTheme.typography.bodySmall, maxLines = if (expanded) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (vod.vodActor.isNotBlank()) {
+                    Text("演员：" + vod.vodActor, style = MaterialTheme.typography.bodySmall, maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
+                }
+                if (meta.isBlank() && vod.vodDirector.isBlank() && vod.vodActor.isBlank()) {
+                    Text(vod.vodName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        if (vod.vodContent.isNotBlank()) {
+            Text(
+                vod.vodContent,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = if (expanded) Int.MAX_VALUE else 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(if (expanded) "收起" else "展开简介", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
         }
     }
 }

@@ -58,7 +58,7 @@ fun TvboxHomeScreen(
     viewModel: TvboxBrowseViewModel,
     onOpenSearch: () -> Unit,
     onOpenManage: () -> Unit,
-    onOpenDetail: (String) -> Unit,
+    onOpenVod: (SpiderVod) -> Unit,
 ) {
     val hub by viewModel.hub.collectAsState()
     val state by viewModel.browse.collectAsState()
@@ -156,8 +156,10 @@ fun TvboxHomeScreen(
             Box(modifier = Modifier.padding(16.dp)) {
                 EmptyStateCard(
                     icon = Icons.Rounded.Settings,
-                    title = "还没有加载配置",
+                    title = if (hub.configError != null) "配置加载失败" else "还没有加载配置",
                     subtitle = "先到资源管理里填写 TVBox 配置地址并加载",
+                    secondaryActionLabel = if (hub.loadedUrl.isNotBlank()) "重试" else null,
+                    onSecondaryAction = { viewModel.refresh() },
                     primaryActionLabel = "打开资源管理",
                     onPrimaryAction = onOpenManage,
                 )
@@ -207,11 +209,22 @@ fun TvboxHomeScreen(
                 ) {
                     state.error?.let { err ->
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text(err, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(err, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f).padding(8.dp))
+                            Text(
+                                "重试",
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = !state.loading) { viewModel.retryBrowse() }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
                         }
                     }
                     items(state.list, key = { it.vodId + it.vodName }) { vod ->
-                        VodCard(vod, portraitPlaceholder = columns > 1) { if (vod.vodId.isNotBlank()) onOpenDetail(vod.vodId) }
+                        VodCard(vod, portraitPlaceholder = columns > 1) { if (vod.vodId.isNotBlank() || vod.action.isNotBlank()) onOpenVod(vod) }
                     }
                     if (state.pagecount > 1) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -250,6 +263,8 @@ fun TvboxHomeScreen(
                             icon = Icons.Rounded.Movie,
                             title = "这个分类暂时没有内容",
                             subtitle = "可以切换上方分类，或换一个资源试试",
+                            primaryActionLabel = "重新加载",
+                            onPrimaryAction = { viewModel.retryBrowse() },
                         )
                     }
                 }

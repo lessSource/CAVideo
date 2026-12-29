@@ -17,6 +17,8 @@ data class SpiderVod(
     val vodDirector: String = "",
     val playFrom: List<String> = emptyList(),
     val playUrls: List<List<SpiderEpisode>> = emptyList(),
+    val vodTag: String = "",
+    val action: String = "",
 )
 
 data class SpiderEpisode(val name: String, val url: String)
@@ -43,6 +45,13 @@ data class SpiderPlay(
 )
 
 object SpiderJson {
+
+    /** 爬虫在结果里附带的提示，例如需要登录。 */
+    fun message(json: String): String =
+        if (json.isBlank()) "" else runCatching { str(JSONObject(json), "msg") }.getOrDefault("")
+
+    /** Android 上 optString 会把 JSON null 变成字符串 "null"。 */
+    private fun str(o: JSONObject, key: String): String = if (o.isNull(key)) "" else o.optString(key)
 
     fun home(json: String): SpiderHome {
         if (json.isBlank()) return SpiderHome()
@@ -88,13 +97,15 @@ object SpiderJson {
                 }
             }
             else -> {
-                single = root.optString("url")
+                single = str(root, "url")
                 multi = emptyList()
             }
         }
-        val header = root.optJSONObject("header")?.toString().orEmpty()
+        val header = root.optJSONObject("header")?.toString()
+            ?: str(root, "header").takeIf { it.trim().startsWith("{") }.orEmpty()
+        val parse = root.optInt("parse", 0)
         return SpiderPlay(
-            parse = root.optInt("parse", 0),
+            parse = if (parse == 0 && str(root, "jx") == "1") 1 else parse,
             url = single,
             urls = multi,
             headerJson = header,
@@ -124,8 +135,9 @@ object SpiderJson {
     }
 
     private fun parseVod(o: JSONObject): SpiderVod {
-        val from = o.optString("vod_play_from").split("$$$").filter { it.isNotBlank() }
-        val urlGroups = o.optString("vod_play_url").split("$$$")
+        val fromRaw = str(o, "vod_play_from")
+        val from = if (fromRaw.isBlank()) emptyList() else fromRaw.split("$$$").map { it.trim() }
+        val urlGroups = str(o, "vod_play_url").split("$$$")
         val playUrls = urlGroups.map { group ->
             group.split("#").mapNotNull { ep ->
                 val parts = ep.split("$", limit = 2)
@@ -135,17 +147,24 @@ object SpiderJson {
             }
         }
         return SpiderVod(
-            vodId = o.optString("vod_id"),
-            vodName = o.optString("vod_name"),
-            vodPic = o.optString("vod_pic"),
-            vodRemarks = o.optString("vod_remarks"),
-            vodContent = o.optString("vod_content"),
-            vodYear = o.optString("vod_year"),
-            vodArea = o.optString("vod_area"),
-            vodActor = o.optString("vod_actor"),
-            vodDirector = o.optString("vod_director"),
+            vodId = str(o, "vod_id"),
+            vodName = str(o, "vod_name"),
+            vodPic = str(o, "vod_pic"),
+            vodRemarks = str(o, "vod_remarks"),
+            vodContent = plainText(str(o, "vod_content")),
+            vodYear = str(o, "vod_year"),
+            vodArea = str(o, "vod_area"),
+            vodActor = str(o, "vod_actor"),
+            vodDirector = str(o, "vod_director"),
             playFrom = from,
             playUrls = playUrls,
+            vodTag = str(o, "vod_tag"),
+            action = str(o, "action"),
         )
+    }
+
+    private fun plainText(raw: String): String {
+        if (!raw.contains('<') && !raw.contains('&')) return raw.trim()
+        return org.jsoup.Jsoup.parse(raw).text().trim()
     }
 }

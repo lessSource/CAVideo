@@ -64,7 +64,7 @@ private fun groupHits(hits: List<SearchHit>): List<SearchGroup> =
 fun TvboxSearchScreen(
     viewModel: TvboxBrowseViewModel,
     onBack: () -> Unit,
-    onOpenDetail: (siteKey: String, vodId: String) -> Unit,
+    onOpenVod: (SearchHit) -> Unit,
 ) {
     val hub by viewModel.hub.collectAsState()
     val state by viewModel.search.collectAsState()
@@ -225,7 +225,7 @@ fun TvboxSearchScreen(
                     }
                 }
                 items(groups, key = { it.name }) { group ->
-                    SearchGroupCard(group, onOpenDetail)
+                    SearchGroupCard(group, onOpenVod)
                 }
             }
         }
@@ -355,7 +355,7 @@ private fun SmallAction(text: String, onClick: () -> Unit) {
 
 @kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SearchGroupCard(group: SearchGroup, onOpenDetail: (String, String) -> Unit) {
+private fun SearchGroupCard(group: SearchGroup, onOpenVod: (SearchHit) -> Unit) {
     val first = group.hits.first()
     val poster = group.hits.firstOrNull { it.vod.vodPic.isNotBlank() }?.vod?.vodPic
     GlassSurface(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -373,7 +373,7 @@ private fun SearchGroupCard(group: SearchGroup, onOpenDetail: (String, String) -
                     .size(width = 64.dp, height = 90.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(enabled = first.vod.vodId.isNotBlank()) { onOpenDetail(first.siteKey, first.vod.vodId) },
+                    .clickable(enabled = first.vod.vodId.isNotBlank()) { onOpenVod(first) },
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -391,7 +391,7 @@ private fun SearchGroupCard(group: SearchGroup, onOpenDetail: (String, String) -
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(AccentCyan.copy(alpha = 0.16f))
-                                .clickable(enabled = hit.vod.vodId.isNotBlank()) { onOpenDetail(hit.siteKey, hit.vod.vodId) }
+                                .clickable(enabled = hit.vod.vodId.isNotBlank()) { onOpenVod(hit) }
                                 .padding(horizontal = 8.dp, vertical = 5.dp),
                         ) {
                             Text(label, style = MaterialTheme.typography.labelMedium, color = AccentCyan, maxLines = 1, overflow = TextOverflow.Ellipsis)

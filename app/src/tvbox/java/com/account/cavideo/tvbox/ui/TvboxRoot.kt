@@ -1,16 +1,18 @@
 package com.account.cavideo.tvbox.ui
 
+import androidx.compose.ui.platform.LocalContext
+import com.github.catvod.crawler.Spider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.animation.ExitTransition
-import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,7 +27,7 @@ import com.account.cavideo.ui.components.DialogActionButton
 
 /**
  * 影视仓内部导航。
- * [onShowBottomBar]：仅主页为 true，浏览/搜索/管理/详情/播放为 false，供 CAVideoApp 隐藏底栏。
+ * [onShowBottomBar]：仅主页为 true，浏览/搜索/管理/播放为 false，供 CAVideoApp 隐藏底栏。
  */
 @Composable
 fun TvboxRoot(onShowBottomBar: (Boolean) -> Unit = {}) {
@@ -39,6 +41,13 @@ fun TvboxRoot(onShowBottomBar: (Boolean) -> Unit = {}) {
         onShowBottomBar(showBottom)
         onDispose { }
     }
+    val context = LocalContext.current
+    DisposableEffect(context) {
+        var c: android.content.Context? = context
+        while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
+        (c as? android.app.Activity)?.let { Spider.setHostActivity(it) }
+        onDispose { }
+    }
     DisposableEffect(Unit) {
         onDispose { onShowBottomBar(true) }
     }
@@ -49,9 +58,10 @@ fun TvboxRoot(onShowBottomBar: (Boolean) -> Unit = {}) {
                 viewModel = browseVm,
                 onOpenSearch = { navController.navigate("search") },
                 onOpenManage = { navController.navigate("manage") },
-                onOpenDetail = { vodId ->
-                    browseVm.openDetail(vodId)
-                    navController.navigate("detail")
+                onOpenVod = { vod ->
+                    if (navController.currentDestination?.route == "home") {
+                        navController.navigate(if (browseVm.openFromHome(vod)) "search" else "player")
+                    }
                 },
             )
         }
@@ -59,9 +69,11 @@ fun TvboxRoot(onShowBottomBar: (Boolean) -> Unit = {}) {
             TvboxSearchScreen(
                 viewModel = browseVm,
                 onBack = { navController.popBackStack() },
-                onOpenDetail = { siteKey, vodId ->
-                    browseVm.openDetailFromSite(siteKey, vodId)
-                    navController.navigate("detail")
+                onOpenVod = { hit ->
+                    if (navController.currentDestination?.route == "search") {
+                        browseVm.openForPlay(hit.siteKey, hit.vod)
+                        navController.navigate("player")
+                    }
                 },
             )
         }
@@ -71,43 +83,27 @@ fun TvboxRoot(onShowBottomBar: (Boolean) -> Unit = {}) {
                 onBack = { navController.popBackStack() },
             )
         }
-        composable("detail") {
-            TvboxDetailScreen(
-                viewModel = browseVm,
-                onBack = { navController.popBackStack() },
-                onPlayReady = { url, headers, title ->
-                    val encoded = android.net.Uri.encode(url)
-                    val h = android.net.Uri.encode(headers)
-                    val t = android.net.Uri.encode(title)
-                    navController.navigate("player?url=" + encoded + "&headers=" + h + "&title=" + t)
-                },
-            )
-        }
         composable(
-            route = "player?url={url}&headers={headers}&title={title}",
+            route = "player",
             // 返回时不做退出动画，播放画面随页面立即移除
             popExitTransition = { ExitTransition.None },
-            arguments = listOf(
-                navArgument("url") { type = NavType.StringType },
-                navArgument("headers") { type = NavType.StringType; defaultValue = "" },
-                navArgument("title") { type = NavType.StringType; defaultValue = "" },
-            ),
-        ) { e ->
-            val url = android.net.Uri.decode(e.arguments?.getString("url").orEmpty())
-            val headers = android.net.Uri.decode(e.arguments?.getString("headers").orEmpty())
-            val title = android.net.Uri.decode(e.arguments?.getString("title").orEmpty())
-            TvboxPlayerScreen(
-                viewModel = browseVm,
-                url = url,
-                headerJson = headers,
-                title = title,
-                onBack = { navController.popBackStack() },
-                onSwitchEpisode = { flag, episodes, index, epTitle ->
-                    browseVm.resolvePlay(flag, episodes, index, epTitle)
-                },
-            )
+        ) {
+            val close = {
+                if (navController.currentDestination?.route == "player") {
+                    navController.popBackStack()
+                    browseVm.closePlayer()
+                }
+            }
+            val playable = remember { browseVm.hasPlayTarget() }
+            if (playable) {
+                TvboxPlayerScreen(viewModel = browseVm, onBack = close)
+            } else {
+                // 进程被回收后恢复到播放页时已没有播放内容，直接退回
+                LaunchedEffect(Unit) { close() }
+            }
         }
     }
+
     trust?.let { pending ->
         AppDialog(
             title = if (pending.previousSha256.isNullOrBlank()) "确认加载远程爬虫" else "远程爬虫已更新",

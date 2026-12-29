@@ -1,9 +1,11 @@
 package com.github.catvod.crawler;
 
+import android.app.Activity;
 import android.content.Context;
 
 import com.github.catvod.net.OkHttp;
 
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +19,19 @@ import okhttp3.OkHttpClient;
 public class Spider {
 
     public String siteKey;
+
+    private static volatile WeakReference<Activity> hostActivity = new WeakReference<>(null);
+
+    /** 宿主在界面创建时登记当前 Activity，弱引用避免泄漏。 */
+    public static void setHostActivity(Activity activity) {
+        hostActivity = new WeakReference<>(activity);
+    }
+
+    /** 部分爬虫弹登录框或配置框时需要当前 Activity，可能为 null。 */
+    public Activity getActivity() {
+        Activity activity = hostActivity.get();
+        return activity == null || activity.isFinishing() ? null : activity;
+    }
 
     public void init(Context context) {
     }
