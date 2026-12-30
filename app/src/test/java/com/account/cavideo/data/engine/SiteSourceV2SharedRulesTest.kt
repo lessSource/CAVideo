@@ -79,7 +79,7 @@ class SiteSourceV2SharedRulesTest {
         assertEquals("year", search.filters[0].key)
         assertEquals(1, src.lists.size)
         assertEquals("hot", src.lists[0].key)
-        assertEquals(ListLayoutType.DETAIL_LIST, ListLayoutType.fromKey(src.lists[0].layout, AppRuleMode.VIDEO))
+        assertEquals(ListLayoutType.VIDEO_LIST_SINGLE, ListLayoutType.fromKey(src.lists[0].layout, AppRuleMode.VIDEO))
 
         val exported = SiteSourceBundle(version = 2, sources = sources).toJson(embedParse = false).toString()
         assertTrue(exported.contains("\"rules\""))

@@ -778,7 +778,7 @@ fun DetailScreen(
                                         item = work,
                                         onClick = { onOpenRelated(work) },
                                         modifier = Modifier.weight(1f),
-                                        videoLayout = videoLayout,
+                                        videoLayout = true,
                                         portraitPlaceholder = true,
                                     )
                                 }

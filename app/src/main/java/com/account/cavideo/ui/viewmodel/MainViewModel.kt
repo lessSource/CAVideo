@@ -157,7 +157,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun loadInitialData() {
         viewModelScope.launch(Dispatchers.IO) {
             val loadedSettings = repo.loadSettings()
-            val loadedSources = repo.loadSources()
+            val loadedSources = try { repo.loadSources() } catch (e: Exception) {
+                withContext(Dispatchers.Main) { showToast("站点配置读取失败，原文件已保留：${e.message}") }
+                return@launch
+            }
             val loadedFavs = repo.loadFavorites()
             val loadedHistory = repo.loadHistory()
             val loadedSearchHistory = repo.loadSearchHistory()
@@ -208,7 +211,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun applySourcesList(list: List<SiteSource>, persist: Boolean = true) {
         _sources.value = list
         if (persist) {
-            viewModelScope.launch(Dispatchers.IO) { repo.saveSources(list) }
+            viewModelScope.launch(Dispatchers.IO) {
+                try { repo.saveSources(list) } catch (e: Exception) { withContext(Dispatchers.Main) { showToast("站点保存失败：${e.message}") } }
+            }
         }
     }
 
@@ -1938,8 +1943,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun exportAllSourcesJson(): String = repo.exportSourcesJson(_sources.value)
 
+    fun exportCompatibleSourcesJson(): Result<String> = runCatching {
+        SiteSourceBundle(version = 2, sources = _sources.value).toJson().toString(2)
+    }
+
     fun exportSingleSourceJson(source: SiteSource): String =
-        SiteSourceBundle(version = 2, sources = listOf(source)).toJson().toString(2)
+        SiteSourceBundle(version = 3, sources = listOf(source)).toJson().toString(2)
 
     // ==================== PC LAN Upload ====================
 
@@ -1985,7 +1994,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 Build.PRODUCT.contains("sdk", true)
             val hint = "如果在模拟器中运行，可在电脑执行 adb reverse tcp:$port tcp:$port，然后访问 http://127.0.0.1:$port"
             _pcUploadInfo.value = PcUploadInfo(urls, if (emulator || urls.isEmpty()) hint else null)
-            _pcUploadStatus.value = "等待电脑上传 Site Source v2 JSON…"
+            _pcUploadStatus.value = "等待电脑上传站点源 v2 / v3 JSON…"
             true
         } catch (e: Exception) {
             server.stop()

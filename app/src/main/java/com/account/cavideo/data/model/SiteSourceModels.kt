@@ -295,7 +295,7 @@ data class DetailExtraRequest(
         put("list", list.ifBlank { "data" })
         put("sourceName", sourceName.ifBlank { "site_name" })
         put("playUrl", playUrl.ifBlank { "vod_play_url" })
-        if (playFrom.isNotBlank()) put("playFrom", playFrom)
+        put("playFrom", playFrom) // An explicit empty value disables the mapping.
     }
 
     companion object {
@@ -716,21 +716,36 @@ data class SiteSourceBundle(
     val rules: List<SharedParseRule> = emptyList(),
     val sources: List<SiteSource> = emptyList(),
 ) {
-    fun toJson(embedParse: Boolean = false): JSONObject = JSONObject().apply {
-        put("version", version)
-        val ruleList = rules.ifEmpty {
-            val map = linkedMapOf<String, SharedParseRule>()
-            sources.forEach { src ->
-                src.collectSharedRules().forEach { rule ->
-                    if (rule.key !in map) map[rule.key] = rule
+    fun toJson(embedParse: Boolean = false): JSONObject {
+        val shared = rules.associateByTo(linkedMapOf()) { it.key }
+        val seenKeys = sources.flatMap { it.referencedRuleKeys() }.toSet() + shared.keys
+        val encoded = JSONArray()
+        for (source in sources) {
+            fun localKey(key: String, parse: SiteParse, label: String): String {
+                if (key.isBlank()) return key
+                var candidate = key
+                if (shared[candidate]?.parse?.let { it != parse } == true) {
+                    val base = "${source.id}-$key"
+                    candidate = base
+                    var suffix = 2
+                    while ((candidate in seenKeys && shared[candidate]?.parse != parse) || shared[candidate]?.parse?.let { it != parse } == true) candidate = "$base-${suffix++}"
                 }
+                if (candidate !in shared) shared[candidate] = SharedParseRule(candidate, label, parse)
+                return candidate
             }
-            map.values.toList()
+            val prepared = source.copy(
+                endpoints = source.endpoints.mapValues { (type, e) -> e.copy(ruleKey = localKey(e.ruleKey, e.parse, type.label)) },
+                lists = source.lists.map { e -> e.copy(ruleKey = localKey(e.ruleKey, e.parse, e.title)) },
+            )
+            encoded.put(prepared.toJson(embedParse))
         }
-        if (ruleList.isNotEmpty()) {
-            put("rules", JSONArray(ruleList.map { it.toJson() }))
-        }
-        put("sources", JSONArray(sources.map { it.toJson(embedParse = embedParse) }))
+        val flat = JSONObject().put("version", 2).put("sources", encoded)
+        if (shared.isNotEmpty()) flat.put("rules", JSONArray(shared.values.map { it.toJson() }))
+        require(version == 2 || version == 3) { "不支持的站点源版本：$version" }
+        if (version == 3) return SiteSourceV3.encode(flat)
+        fun newModes(tree: ParseTree?): Boolean = tree != null && (tree.fields.values.any { it.selectorMode != "firstNonEmpty" } || tree.childrens.any { newModes(it) })
+        require(sources.none { s -> s.endpoints.values.any { newModes(it.parse.rule) } || s.lists.any { newModes(it.parse.rule) } } && shared.values.none { newModes(it.parse.rule) }) { "配置包含 v3 选择模式，请导出 v3" }
+        return flat
     }
 
     companion object {
@@ -748,7 +763,8 @@ data class SiteSourceBundle(
                 }
 
                 text.startsWith("{") -> {
-                    val root = JSONObject(text)
+                    val input = JSONObject(text)
+                    val root = if (input.optInt("version", 0) == 3) SiteSourceV3.decode(input) else input
                     val version = root.optInt("version", 0)
                     val rules = parseSharedRules(root.optJSONArray("rules"))
                     val arr = root.optJSONArray("sources")

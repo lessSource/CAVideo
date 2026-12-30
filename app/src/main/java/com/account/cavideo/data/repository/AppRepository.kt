@@ -19,23 +19,32 @@ import java.io.File
 class AppRepository(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("cavideo_prefs", Context.MODE_PRIVATE)
-    private val sourcesFile = File(context.filesDir, "site_sources_v2.json")
+    private val legacySources = File(context.filesDir, "site_sources_v2.json")
+    private val sourcesFile = android.util.AtomicFile(File(context.filesDir, "site_sources.json"))
     private val favoritesFile = File(context.filesDir, "favorites.json")
     private val historyFile = File(context.filesDir, "watch_history.json")
 
+    @Synchronized
     fun loadSources(): List<SiteSource> {
-        if (!sourcesFile.exists()) return emptyList()
-        return runCatching {
-            SiteSourceBundle.parseImportJson(sourcesFile.readText(Charsets.UTF_8))
-        }.getOrDefault(emptyList())
+        val text = when {
+            sourcesFile.baseFile.exists() || File(sourcesFile.baseFile.path + ".bak").exists() -> sourcesFile.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
+            legacySources.exists() -> legacySources.readText(Charsets.UTF_8)
+            else -> return emptyList()
+        }
+        if (JSONObject(text).let { it.optInt("version") in 2..3 && it.optJSONArray("sources")?.length() == 0 }) return emptyList()
+        return SiteSourceBundle.parseImportJson(text)
     }
 
+    @Synchronized
     fun saveSources(sources: List<SiteSource>) {
-        sourcesFile.writeText(SiteSourceBundle(version = 2, sources = sources).toJson().toString(2), Charsets.UTF_8)
+        val bytes = exportSourcesJson(sources).toByteArray(Charsets.UTF_8)
+        val stream = sourcesFile.startWrite()
+        try { stream.write(bytes); sourcesFile.finishWrite(stream) }
+        catch (e: Exception) { sourcesFile.failWrite(stream); throw e }
     }
 
     fun exportSourcesJson(sources: List<SiteSource>): String =
-        SiteSourceBundle(version = 2, sources = sources).toJson().toString(2)
+        SiteSourceBundle(version = 3, sources = sources).toJson().toString(2)
 
     fun loadFavorites(): List<FavoriteItem> {
         if (!favoritesFile.exists()) return emptyList()

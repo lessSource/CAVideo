@@ -338,7 +338,21 @@ object WebParserEngine {
         rule: FieldRule,
         baseUrl: String,
         trace: Trace?,
-    ): Any? = finalizeFieldValue(readFieldRaw(itemEl, rule, baseUrl, trace), rule, trace)
+    ): Any? {
+        if (rule.selectorMode == "firstNonEmpty") return finalizeFieldValue(readFieldRaw(itemEl, rule, baseUrl, trace), rule, trace)
+        val all = mutableListOf<Any?>()
+        for (sel in rule.selectors) {
+            val elements = if (isSelfSelector(sel.selector)) listOf(itemEl) else selectAll(itemEl, sel.selector, trace)
+            val candidates = sel.index?.takeIf { it >= 0 }?.let { listOfNotNull(elements.getOrNull(it)) } ?: elements
+            for (target in candidates) {
+                val raw = extractRaw(target, sel, baseUrl)
+                val valid = !raw.isNullOrEmpty() && isValueValid(raw, sel.validate ?: rule.validate)
+                if (rule.selectorMode == "firstMatch") return finalizeFieldValue(if (valid) raw.orEmpty() else "", rule, trace)
+                if (valid) all.add(finalizeFieldValue(raw.orEmpty(), rule, trace))
+            }
+        }
+        return if (rule.selectorMode == "all") all else finalizeFieldValue("", rule, trace)
+    }
 
     /** 统一处理默认值、后处理和字段日志。postProcessor 为 "json" 时返回解析出的对象 / 数组。 */
     private fun finalizeFieldValue(raw: String, rule: FieldRule, trace: Trace?): Any? {
@@ -742,7 +756,7 @@ object WebParserEngine {
                     values[key] = if (targetEl != null) {
                         parseField(targetEl, selfRule, baseUrl, trace?.child("[$gIdx].fields[\"$key\"]"))
                     } else {
-                        finalizeFieldValue("", selfRule, trace?.child("[$gIdx].fields[\"$key\"]"))
+                        if (selfRule.selectorMode == "all") emptyList<String>() else finalizeFieldValue("", selfRule, trace?.child("[$gIdx].fields[\"$key\"]"))
                     }
                 }
                 val finalized = finalizeRecord(root, anchor, gIdx, tree, depth, values, tree.fields, baseUrl, trace?.child("[$gIdx]"))

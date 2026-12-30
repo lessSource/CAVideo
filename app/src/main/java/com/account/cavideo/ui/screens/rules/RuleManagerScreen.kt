@@ -177,7 +177,7 @@ fun RuleManagerScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text("站点源管理", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    "Site Source v2 · HTML / JSON / MacCMS",
+                    "Site Source v2 / v3 · HTML / JSON / MacCMS",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -188,21 +188,31 @@ fun RuleManagerScreen(
                 }
                 GlassDropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                     DropdownMenuItem(
-                        text = { Text("导出全部 v2 JSON") },
+                        text = { Text("导出全部 v3 JSON") },
                         leadingIcon = { Icon(Icons.Rounded.IosShare, null) },
                         enabled = sources.isNotEmpty(),
                         onClick = {
                             showMenu = false
-                            exportPreview = ExportPreview("全部 ${sources.size} 个站点源", "site-sources-v2.json", viewModel.exportAllSourcesJson())
+                            exportPreview = ExportPreview("全部 ${sources.size} 个站点源", "site-sources-v3.json", viewModel.exportAllSourcesJson())
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("复制全部 v2 JSON") },
+                        text = { Text("复制全部 v3 JSON") },
                         leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
                         enabled = sources.isNotEmpty(),
                         onClick = {
                             showMenu = false
-                            copyToClipboard("site-sources-v2", viewModel.exportAllSourcesJson())
+                            copyToClipboard("site-sources-v3", viewModel.exportAllSourcesJson())
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("导出兼容 v2 JSON") }, enabled = sources.isNotEmpty(),
+                        onClick = {
+                            showMenu = false
+                            viewModel.exportCompatibleSourcesJson().fold(
+                                onSuccess = { exportPreview = ExportPreview("兼容旧版 CAVideo", "site-sources-v2.json", it) },
+                                onFailure = { viewModel.showToast(it.message ?: "不能无损导出 v2") },
+                            )
                         },
                     )
                     if (sources.isNotEmpty()) {

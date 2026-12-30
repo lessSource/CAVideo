@@ -1,0 +1,7 @@
+{
+  "bt-list": ["bt.html", "样本BT"], "home": ["home.json", "首页推荐"], "category": ["list.json", "接口影片"], "detail": ["detail.json", "接口详情"],
+  "search": ["general.html", "搜索样本"], "list": ["general.html", "列表影片"], "detail-049311ba": ["general.html", "详情标题"], "home-92a96bc0": ["general.html", "分类甲"], "player": ["general.html", "线路甲"],
+  "detail-c904a863": ["jysct.html", "详情卡片"], "home-7fb93c3b": ["jysct.html", "首屏分类"], "classify": ["jysct.html", "分类影片"], "player-47199a54": ["jysct.html", "播放样本"],
+  "home-cbf6239c": ["vip.html", "封面标题"], "maker-detail": ["vip.html", "样本厂牌"], "search-015ba001": ["vip.html", "搜索标题"], "actor-detail": ["vip.html", "演员资料"], "detail-1462f7d0": ["vip.html", "条目详情"], "maker-list": ["vip.html", "厂牌条目"], "user-list": ["vip.html", "演员条目"],
+  "maker-detail-edc81b6a": ["whats.html", "资料标题"], "search-24501b5c": ["whats.html", "/work-42"], "actor-detail-a415749e": ["whats.html", "资料标题"], "detail-dafa3add": ["whats.html", "详情资料"], "home-9b4dc620": ["whats.html", "/work-42"], "maker-list-17fce706": ["whats.html", "列表厂牌"], "user-list-76b96f3b": ["whats.html", "列表演员"], "list-f4e9e02e": ["whats.html", "/rank-42"]
+}

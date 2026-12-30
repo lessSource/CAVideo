@@ -65,7 +65,7 @@ fun VideoListGrid(
                 contentPadding = contentPadding,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(items, key = { itemKey(it) }) { item ->
+                items(items,  key = { itemKey(it) }) { item ->
                     ListItemCard(
                         item,
                         layout,

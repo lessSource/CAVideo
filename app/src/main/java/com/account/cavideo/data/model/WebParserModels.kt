@@ -114,9 +114,11 @@ data class FieldRule(
     val remark: String = "",
     val validate: ValueValidateRule? = null,
     val positions: List<PositionTargetConfig> = emptyList(),
+    val selectorMode: String = "firstNonEmpty",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("selectors", JSONArray(selectors.map { it.toJson() }))
+        if (selectorMode != "firstNonEmpty") put("selectorMode", selectorMode)
         put("trim", trim)
         put("regex", regex)
         put("replace", JSONObject().apply {
@@ -170,6 +172,7 @@ data class FieldRule(
                 remark = obj.optString("remark", ""),
                 validate = ValueValidateRule.fromJson(obj.optJSONObject("validate")),
                 positions = posList,
+                selectorMode = obj.optString("selectorMode", "firstNonEmpty"),
             )
         }
     }

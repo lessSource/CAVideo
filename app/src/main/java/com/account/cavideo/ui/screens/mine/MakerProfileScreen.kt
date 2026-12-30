@@ -190,9 +190,13 @@ fun MakerProfileScreen(
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("作品", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        if (state.works.isNotEmpty()) {
+                        val worksCountText = state.videos
+                            .takeIf { it.isNotBlank() }
+                            ?: state.works.size.takeIf { it > 0 }?.toString()
+
+                        if (worksCountText != null) {
                             Text(
-                                state.works.size.toString(),
+                                worksCountText,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
