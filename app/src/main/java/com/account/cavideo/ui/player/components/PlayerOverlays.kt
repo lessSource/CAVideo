@@ -4,6 +4,17 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import com.account.cavideo.ui.components.ImagePlaceholder
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
@@ -200,6 +211,85 @@ internal fun BoxScope.WebModeViewportOverlay(
                     contentDescription = if (isLandscape) "退出全屏" else "全屏播放",
                     tint = Color.White,
                 )
+            }
+        }
+    }
+}
+
+/** 提取或网页加载失败时覆盖视频区域，复用项目统一占位图。 */
+@Composable
+internal fun BoxScope.ExtractionFailureOverlay(
+    title: String,
+    message: String,
+    onRetry: () -> Unit,
+    onViewFullPage: (() -> Unit)?,
+) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .matchParentSize()
+            .background(Color(0xFF111827))
+            .pointerInput(Unit) {
+                // 阻止点击穿透到下方失败的网页。
+                detectTapGestures(onTap = {})
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        val large = maxHeight > 320.dp
+        val availableWidth = maxWidth
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (large) 24.dp else 14.dp),
+        ) {
+            ImagePlaceholder(
+                modifier = Modifier
+                    .width(if (large) 220.dp else (availableWidth * 0.30f).coerceIn(72.dp, 140.dp))
+                    .aspectRatio(783f / 587f)
+                    .clip(RoundedCornerShape(12.dp)),
+                contentScale = ContentScale.Fit,
+                portraitContainer = false,
+            )
+            Column(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(if (large) 12.dp else 6.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = Color.White,
+                    style = if (large) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = message,
+                    color = Color.White.copy(alpha = 0.78f),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Button(
+                        onClick = onRetry,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AccentIndigo,
+                            contentColor = Color.White,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    ) {
+                        Text("重试", maxLines = 1)
+                    }
+                    if (onViewFullPage != null) {
+                        TextButton(
+                            onClick = onViewFullPage,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("查看原网页", color = Color.White, maxLines = 1)
+                        }
+                    }
+                }
             }
         }
     }

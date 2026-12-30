@@ -79,6 +79,7 @@ import com.account.cavideo.ui.screens.mine.UserProfileScreen
 import com.account.cavideo.ui.theme.CAVideoTheme
 import com.account.cavideo.ui.viewmodel.MainViewModel
 import com.account.cavideo.util.debugPrint
+import com.account.cavideo.data.engine.DuoduoPlayPages
 
 private data class BottomTab(
     val route: String,
@@ -101,11 +102,17 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
     val miniPlayerRequest by viewModel.playerRequest.collectAsState()
     val navController = rememberNavController()
 
-    // 默认先进入详情页，按站点详情流程走。
-    // 当前站点源没有可靠的「列表直接进播放页」标记，因此不做列表直达播放例外。
+    // 多多影视直接进入播放页，其他站点仍先进入详情页。
     val openVideoOrPlay: (VideoItem) -> Unit = { item ->
-        viewModel.openVideoDetail(item)
-        navController.navigate("detail")
+        if (item.listItemKind == ListItemKind.VIDEO && viewModel.isDuoduoVideo(item)) {
+            if (navController.currentDestination?.route != "player") {
+                viewModel.openDuoduoDirect(item)
+                navController.navigate("player") { launchSingleTop = true }
+            }
+        } else {
+            viewModel.openVideoDetail(item)
+            navController.navigate("detail")
+        }
     }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -236,12 +243,31 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                                     openVideoOrPlay(item)
                                 },
                                 onResumePlay = { hist ->
-                                    viewModel.launchPlayer(
-                                        item = hist.toVideoItem(),
-                                        playUrl = hist.playUrl.ifBlank { hist.url },
-                                        episodeName = hist.episodeName,
-                                    )
-                                    navController.navigate("player")
+                                    val historyItem = hist.toVideoItem()
+                                    if (viewModel.isDuoduoVideo(historyItem)) {
+                                        if (navController.currentDestination?.route != "player") {
+                                            viewModel.openDuoduoDirect(historyItem, hist)
+                                            navController.navigate("player") { launchSingleTop = true }
+                                        }
+                                    } else {
+                                        val brokenDuoduo = DuoduoPlayPages.isLegacyBrokenHistoryUrl(
+                                            sourceRuleId = hist.sourceRuleId,
+                                            groupLabel = hist.groupLabel,
+                                            sourceRuleName = hist.sourceRuleName,
+                                            playUrl = hist.playUrl,
+                                        )
+                                        if (brokenDuoduo) {
+                                            // 旧历史保存的是拼错的 token 地址，无法还原线路和集数，回到详情页重新选集
+                                            openVideoOrPlay(hist.toVideoItem())
+                                        } else {
+                                            viewModel.launchPlayer(
+                                                item = hist.toVideoItem(),
+                                                playUrl = hist.playUrl.ifBlank { hist.url },
+                                                episodeName = hist.episodeName,
+                                            )
+                                            navController.navigate("player")
+                                        }
+                                    }
                                 },
                             )
                         }
@@ -328,8 +354,12 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                                     navController.navigate("player")
                                 },
                                 onOpenRelated = { related ->
-                                    // 相关推荐仍在当前详情页内切换，不额外压一层详情
-                                    viewModel.openVideoDetail(related)
+                                    if (related.listItemKind == ListItemKind.VIDEO && viewModel.isDuoduoVideo(related)) {
+                                        openVideoOrPlay(related)
+                                    } else {
+                                        // 相关推荐仍在当前详情页内切换，不额外压一层详情
+                                        viewModel.openVideoDetail(related)
+                                    }
                                 },
                                 onOpenActor = { actor, groupLabel ->
                                     viewModel.openUserProfile(actor, groupLabel)
@@ -362,7 +392,7 @@ fun CAVideoApp(viewModel: MainViewModel = viewModel()) {
                     }
                     composable("player") {
                         PageBackgroundContainer(settings.globalBackground) {
-                            PlayerScreen(
+                            com.account.cavideo.ui.player.PlayerRoute(
                                 viewModel = viewModel,
                                 onBack = { navController.popBackStack() },
                                 onEnterMiniPlayer = { navController.popBackStack() },

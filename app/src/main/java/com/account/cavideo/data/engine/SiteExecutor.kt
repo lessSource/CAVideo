@@ -186,7 +186,7 @@ object SiteExecutor {
         )
         val fetch = WebParserHttpClient.fetchBuiltRequest(built)
         // 详情 HTML/JSON 解析放到后台线程，避免详情返回时占用主线程、卡住进入详情的动画
-        val detail = withContext(Dispatchers.Default) {
+        val parsedDetail = withContext(Dispatchers.Default) {
             when (ep.parse.type) {
                 SiteParseType.MACCMS -> JsonApiParser.parseMacCmsDetail(fetch.html, source, fetch.finalUrl, item)
                 SiteParseType.JSON -> JsonApiParser.parseCustomDetail(
@@ -204,6 +204,12 @@ object SiteExecutor {
                 }
             }
         }
+        // 多多影视：站内线路的 token 改写成站内播放页，交给 WebView 提取（不解码）
+        val detail = if (DuoduoPlayPages.isDuoduo(source)) {
+            withContext(Dispatchers.Default) {
+                DuoduoPlayPages.rewriteDetail(parsedDetail, source, fetch.html, detailId)
+            }
+        } else parsedDetail
         val extraSources = extraDeferred?.await().orEmpty()
         val merged = if (extraSources.isEmpty()) detail else detail.copy(
             sources = detail.sources + extraSources,
@@ -248,7 +254,10 @@ object SiteExecutor {
             emptyList()
         } else {
             val sources = withContext(Dispatchers.Default) {
-                JsonApiParser.parseDetailExtraSources(fetch.html, extra, fetch.finalUrl)
+                val parsed = JsonApiParser.parseDetailExtraSources(fetch.html, extra, fetch.finalUrl)
+                if (DuoduoPlayPages.isDuoduo(source)) {
+                    DuoduoPlayPages.rewriteExtraSources(parsed, source, extra, fetch.html, id)
+                } else parsed
             }
             DebugLog.d(TAG, "${source.id}.detail extra url=${fetch.finalUrl} status=${fetch.statusCode} sources=${sources.size}")
             sources

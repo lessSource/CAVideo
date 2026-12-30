@@ -438,6 +438,7 @@ private val blockedAdHosts = setOf(
         val trimmed = raw.trim()
         if (trimmed.isBlank()) return ""
         val noHash = trimmed.substringBefore('#').trim()
+        val duoduoFragment = duoduoEpisodeFragment(trimmed)
         return runCatching {
             val uri = URI(noHash)
             val host = uri.host?.lowercase().orEmpty()
@@ -445,23 +446,34 @@ private val blockedAdHosts = setOf(
             val path = (uri.rawPath ?: "").trimEnd('/').ifEmpty { "/" }
             val query = uri.rawQuery?.takeIf { it.isNotBlank() }?.let { "?${it}" }.orEmpty()
             if (host.isNotBlank()) {
-                "${host}${port}${path}${query}"
+                "${host}${port}${path}${query}$duoduoFragment"
             } else {
-                noHash.trimEnd('/').lowercase()
+                noHash.trimEnd('/').lowercase() + duoduoFragment
             }
         }.getOrElse {
-            noHash.trimEnd('/').lowercase()
+            noHash.trimEnd('/').lowercase() + duoduoFragment
         }
     }
 
+    /**
+     * 多多影视站内播放页各集只差 #sid=...&nid=... 片段，归一化时保留该片段，避免不同集被当成同一集。
+     * 其他地址仍忽略 #fragment。
+     */
+    private fun duoduoEpisodeFragment(trimmed: String): String {
+        val fragment = trimmed.substringAfter('#', "").trim()
+        return if (fragment.startsWith("sid=") && fragment.contains("nid=")) "#$fragment" else ""
+    }
+
     private fun extractUrlPath(raw: String): String {
-        val trimmed = raw.trim().substringBefore('#')
+        val full = raw.trim()
+        val trimmed = full.substringBefore('#')
         if (trimmed.isBlank()) return ""
+        val duoduoFragment = duoduoEpisodeFragment(full)
         return runCatching {
             val uri = URI(trimmed)
             val path = (uri.rawPath ?: "").trimEnd('/')
             val query = uri.rawQuery?.takeIf { it.isNotBlank() }?.let { "?${it}" }.orEmpty()
-            if (path.isNotBlank()) "${path}${query}".lowercase() else ""
+            if (path.isNotBlank()) "${path}${query}".lowercase() + duoduoFragment else ""
         }.getOrDefault("")
     }
 

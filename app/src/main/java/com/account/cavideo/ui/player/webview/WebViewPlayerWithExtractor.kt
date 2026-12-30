@@ -14,6 +14,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebViewClient
+import android.webkit.WebResourceError
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -21,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
@@ -55,6 +57,7 @@ internal fun WebViewPlayerWithExtractor(
     onWebViewBound: (WebView?) -> Unit,
     onExtractStatus: (String, String) -> Unit,
     onVideoEvent: (String, Double, Double, Boolean) -> Unit = { _, _, _, _ -> },
+    onExtractionDisplayStatus: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -71,6 +74,8 @@ internal fun WebViewPlayerWithExtractor(
     val playerJsRef = remember { AtomicReference("") }
 
     var wasPureExtracted by remember { mutableStateOf(extractPlayerTag) }
+    // WebView 的 factory 只执行一次，切集后仍要把状态交给当前页面。
+    val currentDisplayStatus by rememberUpdatedState(onExtractionDisplayStatus)
 
     LaunchedEffect(extractPlayerTag, webViewRef) {
         extractFlagRef.set(extractPlayerTag)
@@ -117,7 +122,12 @@ internal fun WebViewPlayerWithExtractor(
                 }
                 addJavascriptInterface(
                     CAPlayerJsBridge(
-                        onStatus = { status, detail -> post { onExtractStatus(status, detail) } },
+                        onStatus = { status, detail ->
+                            post {
+                                onExtractStatus(status, detail)
+                                currentDisplayStatus(status)
+                            }
+                        },
                         onEvent = { event, currentTime, duration, paused ->
                             post { onVideoEvent(event, currentTime, duration, paused) }
                         },
@@ -261,6 +271,34 @@ internal fun WebViewPlayerWithExtractor(
                         }
                     }
 
+                    override fun onReceivedError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        error: WebResourceError?,
+                    ) {
+                        super.onReceivedError(view, request, error)
+                        if (request?.isForMainFrame == true &&
+                            error?.description?.toString()?.contains("ERR_ABORTED") != true &&
+                            view != null && webViewRef === view
+                        ) {
+                            currentDisplayStatus("load_error")
+                        }
+                    }
+
+                    override fun onReceivedHttpError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        errorResponse: WebResourceResponse?,
+                    ) {
+                        super.onReceivedHttpError(view, request, errorResponse)
+                        if (request?.isForMainFrame == true &&
+                            (errorResponse?.statusCode ?: 0) >= 400 &&
+                            view != null && webViewRef === view
+                        ) {
+                            currentDisplayStatus("load_error")
+                        }
+                    }
+
                     override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                         // 渲染进程 OOM/崩溃时吞掉，避免连带杀掉整个 App。
                         if (view != null) {
@@ -271,6 +309,7 @@ internal fun WebViewPlayerWithExtractor(
                             }
                         }
                         onExtractStatus("渲染崩溃", "网页渲染进程已退出，请重试或切换播放模式")
+                        currentDisplayStatus("渲染崩溃")
                         return true
                     }
                 }
@@ -287,11 +326,20 @@ internal fun WebViewPlayerWithExtractor(
             webViewRef = webView
             onWebViewBound(webView)
             if (lastLoadedUrl != url) {
+                val previousUrl = lastLoadedUrl
                 lastLoadedUrl = url
                 requestedPageUrlRef.set(url)
                 pageSettledRef.set(false)
                 initialRedirectCountRef.set(0)
                 webView.loadUrl(url)
+                // 多多影视站内播放页切集只改 #sid=&nid= 片段；只改片段时 WebView 不会重新加载文档，
+                // 页面也不会重新读取选集，这里强制重新加载。
+                if (previousUrl.isNotBlank() &&
+                    previousUrl.substringBefore('#') == url.substringBefore('#') &&
+                    url.substringAfter('#', "").startsWith("sid=")
+                ) {
+                    webView.reload()
+                }
             } else if (lastReloadToken != reloadToken) {
                 lastReloadToken = reloadToken
                 requestedPageUrlRef.set(lastLoadedUrl)

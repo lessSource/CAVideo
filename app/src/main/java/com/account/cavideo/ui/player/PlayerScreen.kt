@@ -24,6 +24,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -51,6 +52,7 @@ import com.account.cavideo.data.model.PlaySource
 import com.account.cavideo.ui.player.components.PlayerModeAndActionToolbar
 import com.account.cavideo.ui.player.components.PlayerSourceAndEpisodeCard
 import com.account.cavideo.ui.player.components.PlayerVideoInfoSection
+import com.account.cavideo.ui.player.components.ExtractionFailureOverlay
 import com.account.cavideo.ui.player.components.ResolvingPlayerPageBadge
 import com.account.cavideo.ui.player.components.WebModeViewportOverlay
 import com.account.cavideo.ui.player.logic.PlaybackMode
@@ -63,6 +65,7 @@ import com.account.cavideo.ui.player.webview.WebViewPlayerWithExtractor
 import com.account.cavideo.ui.player.webview.destroyWebViewSafely
 import com.account.cavideo.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
+import com.account.cavideo.data.engine.DuoduoPlayPages
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -73,6 +76,8 @@ fun PlayerScreen(
 ) {
     val request by viewModel.playerRequest.collectAsState()
     val settings by viewModel.settings.collectAsState()
+    val ownPlayerSession = remember { viewModel.playerSession }
+    val duoduoDirectEntry = remember { viewModel.duoduoDirect.value?.session == ownPlayerSession }
     val context = LocalContext.current
     val activity = context as? Activity
     val hostView = LocalView.current
@@ -103,6 +108,8 @@ fun PlayerScreen(
     }
     var extractDetail by remember(req.playUrl, req.pageUrl) { mutableStateOf<String?>(null) }
     var webReloadToken by remember { mutableIntStateOf(0) }
+    var webViewRecoveryKey by remember { mutableIntStateOf(0) }
+    var webRendererCrashed by remember { mutableStateOf(false) }
 
     var isFullscreen by remember { mutableStateOf(false) }
     val isLandscape = isFullscreen || configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -133,6 +140,45 @@ fun PlayerScreen(
 
     val pageUserAgent = remember(req.webUserAgent, settings.customUserAgent) {
         req.webUserAgent.trim().ifBlank { settings.customUserAgent }
+    }
+
+    // 多多影视站内播放页：Android UA 会被前端跳到 /app.html，提取不到播放器；只用该站点详情配置的桌面 UA。
+    val duoduoSources by viewModel.sources.collectAsState()
+    val webViewUserAgent = remember(pageUserAgent, effectiveUrl, req.videoItem, duoduoSources) {
+        if (DuoduoPlayPages.isDuoduoItem(req.videoItem) && DuoduoPlayPages.isDuoduoPlayPage(effectiveUrl)) {
+            DuoduoPlayPages.webUserAgent(duoduoSources)
+        } else {
+            pageUserAgent
+        }
+    }
+
+    val extractionKeys = listOf<Any>(
+        effectiveUrl,
+        req.playUrl,
+        req.pageUrl,
+        req.currentEpisodeIndex,
+        playbackMode,
+        webReloadToken,
+        webViewRecoveryKey,
+    )
+    var extractionState by remember(extractionKeys) { mutableStateOf("") }
+    val retryWeb: () -> Unit = {
+        if (webRendererCrashed) {
+            // 渲染进程退出后原 WebView 已销毁，需要重新创建。
+            webRendererCrashed = false
+            webViewRecoveryKey++
+        } else {
+            webReloadToken++
+        }
+    }
+    LaunchedEffect(extractionKeys, mountPlayerView) {
+        if (mountPlayerView && playbackMode == PlaybackMode.WEB_EXTRACT) {
+            // 页面一直无法加载、没有返回提取结果时，也要给出失败提示。
+            delay(30_000L)
+            if (extractionState.isEmpty() || extractionState == "searching") {
+                extractionState = "timeout"
+            }
+        }
     }
 
     val statusText = remember(activeEpisodeName, playbackMode, req.isResolvingPlayerPage, extractDetail) {
@@ -270,12 +316,13 @@ fun PlayerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            releaseGsyPlayerSafely()
+            val stale = ownPlayerSession != viewModel.playerSession && viewModel.duoduoTransition
+            if (!stale) releaseGsyPlayerSafely()
             activeWebView?.let { wv ->
                 destroyWebViewSafely(wv)
                 activeWebView = null
             }
-            if (!viewModel.isMiniPlayerActive.value) {
+            if (!stale && !viewModel.isMiniPlayerActive.value) {
                 viewModel.stopAndClosePlayer()
             }
         }
@@ -361,14 +408,34 @@ fun PlayerScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else if (mountPlayerView) {
+                        key(webViewRecoveryKey) {
                         WebViewPlayerWithExtractor(
                             url = effectiveUrl,
-                            userAgent = pageUserAgent,
+                            userAgent = webViewUserAgent,
                             extractPlayerTag = playbackMode == PlaybackMode.WEB_EXTRACT,
                             reloadToken = webReloadToken,
                             onWebViewBound = { activeWebView = it },
                             onExtractStatus = { _, detail ->
                                 if (detail.isNotBlank()) extractDetail = detail
+                            },
+                            onExtractionDisplayStatus = { status ->
+                                when (status) {
+                                    "searching" -> {
+                                        if (extractionState.isEmpty()) extractionState = "searching"
+                                    }
+                                    "extracted" -> {
+                                        if (!webRendererCrashed) extractionState = "extracted"
+                                    }
+                                    "fallback" -> {
+                                        if (extractionState != "extracted" && extractionState != "load_error") {
+                                            extractionState = "fallback"
+                                        }
+                                    }
+                                    "load_error" -> {
+                                        if (extractionState != "extracted") extractionState = "load_error"
+                                    }
+                                    "渲染崩溃" -> webRendererCrashed = true
+                                }
                             },
                             onVideoEvent = { event, currentTime, duration, _ ->
                                 if (event == "click") {
@@ -387,6 +454,33 @@ fun PlayerScreen(
                                 }
                             },
                             modifier = Modifier.fillMaxSize(),
+                        )
+                        }
+                    }
+
+                    val extractionFailure = when {
+                        webRendererCrashed && playbackMode != PlaybackMode.NATIVE -> "渲染崩溃"
+                        playbackMode == PlaybackMode.WEB_EXTRACT &&
+                            extractionState in setOf("fallback", "load_error", "timeout") -> extractionState
+                        else -> null
+                    }
+                    if (mountPlayerView && extractionFailure != null &&
+                        (!req.isResolvingPlayerPage || webRendererCrashed)
+                    ) {
+                        ExtractionFailureOverlay(
+                            title = when (extractionFailure) {
+                                "load_error" -> "网页加载失败"
+                                "渲染崩溃" -> "暂时无法播放"
+                                else -> "提取失败"
+                            },
+                            message = when (extractionFailure) {
+                                "渲染崩溃" -> "网页渲染进程已退出，请重试或切换播放模式"
+                                else -> "当前线路暂时无法播放，请重试或切换线路"
+                            },
+                            onRetry = retryWeb,
+                            onViewFullPage = if (webRendererCrashed) null else {
+                                { playbackMode = PlaybackMode.WEB_FULL }
+                            },
                         )
                     }
 
@@ -419,6 +513,23 @@ fun PlayerScreen(
                     onMiniWindowClick = handleMiniWindow,
                     onToggleFullscreen = { isFullscreen = it },
                 )
+                if (duoduoDirectEntry && isLandscape && playSources.isNotEmpty()) {
+                    DuoduoLandscapeEpisodes { dismiss ->
+                        PlayerSourceAndEpisodeCard(
+                            sources = playSources,
+                            currentUrl = req.pageUrl.ifBlank { req.playUrl },
+                            currentEpisodeName = activeEpisodeName,
+                            currentIndex = req.currentEpisodeIndex,
+                            episodes = req.episodes,
+                            reverseEpisodes = reverseEpisodes,
+                            onToggleReverse = { reverseEpisodes = !reverseEpisodes },
+                            onSelectEpisode = { ep, idx ->
+                                viewModel.switchPlayerToPage(ep.url, ep.name, if (idx >= 0) idx else -1)
+                                dismiss()
+                            },
+                        )
+                    }
+                }
             }
         }
 
@@ -443,6 +554,11 @@ fun PlayerScreen(
                     )
                 }
 
+                if (duoduoDirectEntry) {
+                    item(key = "duoduo_favorite") {
+                        DuoduoFavoriteButton(viewModel = viewModel, item = req.videoItem)
+                    }
+                }
                 item(key = "player_mode_controls") {
                     PlayerModeAndActionToolbar(
                         playbackMode = playbackMode,
@@ -450,7 +566,7 @@ fun PlayerScreen(
                         canPrev = canPrev,
                         canNext = canNext,
                         onSelectMode = { playbackMode = it },
-                        onReloadWeb = { webReloadToken++ },
+                        onReloadWeb = retryWeb,
                         onPrevEpisode = { viewModel.playPreviousEpisode() },
                         onNextEpisode = { viewModel.playNextEpisode() },
                         onSelectSpeed = { playbackSpeed = it },

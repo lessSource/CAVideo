@@ -1371,7 +1371,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             episodeName = targetName,
             currentEpisodeIndex = targetIndex,
             resumePositionMs = 0L,
-            playerPage = null,
+            playerPage = if (_duoduoDirect.value?.session == playerSession) req.playerPage else null,
             pageUrl = pageUrl,
             isResolvingPlayerPage = false,
         )
@@ -1450,6 +1450,139 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         switchPlayerToPage(target.url, target.episodeName, target.episodeIndex)
     }
 
+    // ==================== 多多影视：直接进入播放页 ====================
+
+    internal var playerSession: Long = 0L
+        private set
+    private val _duoduoDirect = MutableStateFlow<com.account.cavideo.data.engine.DuoduoDirectState?>(null)
+    internal val duoduoDirect: StateFlow<com.account.cavideo.data.engine.DuoduoDirectState?> = _duoduoDirect.asStateFlow()
+    private var duoduoDirectJob: Job? = null
+    private var launchingDuoduoDirect = false
+
+    fun isDuoduoVideo(item: VideoItem): Boolean {
+        val targetId = item.sourceRuleId.ifBlank { item.groupLabel }
+        val source = _sources.value.firstOrNull { it.id == targetId }
+        return if (source != null) com.account.cavideo.data.engine.DuoduoPlayPages.isDuoduo(source)
+        else com.account.cavideo.data.engine.DuoduoPlayPages.isDuoduoItem(item)
+    }
+
+    private fun findDuoduoHistory(item: VideoItem): WatchHistoryItem? =
+        _watchHistory.value.firstOrNull { h ->
+            h.id == item.id && isDuoduoVideo(h.toVideoItem())
+        }
+
+    fun openDuoduoDirect(item: VideoItem, explicitHistory: WatchHistoryItem? = null) {
+        detailHistoryJob?.cancel()
+        detailJob?.cancel()
+        duoduoDirectJob?.cancel()
+        stopAndClosePlayer()
+        playerSession++
+        duoduoTransition = true
+        val history = explicitHistory ?: findDuoduoHistory(item)
+        _duoduoDirect.value = com.account.cavideo.data.engine.DuoduoDirectState(
+            session = playerSession,
+            item = item,
+            history = history,
+        )
+        loadDuoduoDirect()
+    }
+
+    fun retryDuoduoDirect() {
+        val state = _duoduoDirect.value ?: return
+        if (state.loading) return
+        _duoduoDirect.value = state.copy(loading = true, error = null)
+        loadDuoduoDirect()
+    }
+
+    fun cancelPendingDuoduo(session: Long) {
+        val state = _duoduoDirect.value ?: return
+        if (state.session == session && playerSession == session && (state.loading || state.error != null)) {
+            duoduoDirectJob?.cancel()
+            duoduoDirectJob = null
+            _duoduoDirect.value = state.copy(loading = false, error = state.error ?: "已取消")
+        }
+    }
+
+    internal var duoduoTransition: Boolean = false
+        private set
+
+    private fun loadDuoduoDirect() {
+        val state = _duoduoDirect.value ?: return
+        duoduoDirectJob?.cancel()
+        val item = state.item
+        val dd = com.account.cavideo.data.engine.DuoduoPlayPages
+        val targetId = item.sourceRuleId.ifBlank { item.groupLabel }
+        val source = _sources.value.firstOrNull {
+            it.id == targetId && dd.isDuoduo(it) && it.hasEndpoint(SiteEndpointType.DETAIL)
+        } ?: _sources.value.firstOrNull {
+            dd.isDuoduo(it) && it.enabled && it.hasEndpoint(SiteEndpointType.DETAIL)
+        } ?: _sources.value.firstOrNull {
+            dd.isDuoduo(it) && it.hasEndpoint(SiteEndpointType.DETAIL)
+        }
+        if (source == null) {
+            _duoduoDirect.value = state.copy(loading = false, error = "未找到多多影视的详情配置，请在规则管理中检查站点源")
+            return
+        }
+        syncRuleMode(source.mode)
+        duoduoDirectJob = viewModelScope.launch {
+            val res = SiteExecutor.fetchDetail(source, item, userAgent = _settings.value.customUserAgent)
+            if (!isActive || _duoduoDirect.value?.session != state.session || playerSession != state.session) return@launch
+            res.fold(
+                onSuccess = { detail ->
+                    val lines = com.account.cavideo.data.engine.DuoduoDirectSelection.sources(detail)
+                    val history = state.history ?: findDuoduoHistory(detail.item)
+                    val selection = com.account.cavideo.data.engine.DuoduoDirectSelection.select(lines, history)
+                    if (selection == null) {
+                        _duoduoDirect.value = state.copy(loading = false, error = "当前影片暂无可播放的线路或剧集")
+                    } else {
+                        val all = lines.flatMap { it.episodes }
+                        val idx = all.indexOfFirst { it == selection.episode }
+                        val base = detail.item
+                        val sameId = base.id.ifBlank { item.id }
+                        val playItem = base.copy(
+                            id = sameId.ifBlank { base.id },
+                            name = base.name.ifBlank { item.name },
+                            pic = base.pic.ifBlank { item.pic },
+                            url = base.url.ifBlank { item.url },
+                            desc = base.desc.ifBlank { item.desc },
+                            sourceRuleId = source.id,
+                            sourceRuleName = source.name,
+                            groupLabel = source.id,
+                        )
+                        val ep = selection.episode
+                        val resume = if (selection.restoredFromHistory && history != null && _settings.value.autoResumeProgress) {
+                            history.positionMs
+                        } else 0L
+                        launchingDuoduoDirect = true
+                        try {
+                            launchPlayer(playItem, ep.url, ep.name, all, idx.coerceAtLeast(0))
+                        } finally {
+                            launchingDuoduoDirect = false
+                        }
+                        _playerRequest.update {
+                            it?.copy(
+                                currentEpisodeIndex = idx,
+                                resumePositionMs = resume,
+                                playerPage = com.account.cavideo.data.model.PlayerPageInfo(
+                                    name = playItem.name,
+                                    desc = playItem.desc,
+                                    sources = lines,
+                                ),
+                            )
+                        }
+                        if (history != null && !selection.restoredFromHistory) {
+                            recordHistoryEntry(playItem, playUrl = ep.url, episodeName = ep.name, resetPosition = true)
+                        }
+                        _duoduoDirect.value = state.copy(loading = false, error = null)
+                    }
+                },
+                onFailure = { e ->
+                    _duoduoDirect.value = state.copy(loading = false, error = e.message ?: "加载影片失败")
+                },
+            )
+        }
+    }
+
     fun launchPlayer(
         item: VideoItem,
         playUrl: String,
@@ -1457,9 +1590,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         episodes: List<EpisodeItem> = emptyList(),
         currentIndex: Int = 0,
     ) {
+        if (!launchingDuoduoDirect) {
+            duoduoTransition = _duoduoDirect.value != null
+            duoduoDirectJob?.cancel()
+            duoduoDirectJob = null
+            _duoduoDirect.value = null
+            playerSession++
+        }
         _isMiniPlayerActive.value = false
         releaseNativePlayer()
-        val existingHistory = _watchHistory.value.firstOrNull { it.id == item.id }
+        val existingHistory = if (launchingDuoduoDirect) findDuoduoHistory(item) else _watchHistory.value.firstOrNull { it.id == item.id }
         val resumePos = if (_settings.value.autoResumeProgress && existingHistory != null && existingHistory.playUrl == playUrl) {
             existingHistory.positionMs
         } else 0L
@@ -1573,6 +1713,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopAndClosePlayer() {
+        duoduoDirectJob?.cancel()
+        duoduoDirectJob = null
+        _duoduoDirect.value = null
         playerPageJob?.cancel()
         _isMiniPlayerActive.value = false
         runCatching { GSYVideoManager.releaseAllVideos() }
@@ -1610,6 +1753,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         episodeName: String = "",
         positionMs: Long = 0L,
         durationMs: Long = 0L,
+        resetPosition: Boolean = false,
     ) {
         val prev = _watchHistory.value.firstOrNull { it.id == item.id }
         val entry = WatchHistoryItem(
@@ -1622,8 +1766,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sourceRuleId = item.sourceRuleId,
             sourceRuleName = item.sourceRuleName,
             groupLabel = item.groupLabel,
-            positionMs = if (positionMs > 0L) positionMs else (prev?.positionMs ?: 0L),
-            durationMs = if (durationMs > 0L) durationMs else (prev?.durationMs ?: 0L),
+            positionMs = if (resetPosition) 0L else if (positionMs > 0L) positionMs else (prev?.positionMs ?: 0L),
+            durationMs = if (resetPosition) 0L else if (durationMs > 0L) durationMs else (prev?.durationMs ?: 0L),
             watchedAt = System.currentTimeMillis(),
             date = item.date.ifBlank { prev?.date.orEmpty() },
             type = item.type.ifBlank { prev?.type.orEmpty() },
