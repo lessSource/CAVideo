@@ -24,9 +24,9 @@ object RuleMapper {
             return if (raw.isNotEmpty()) WebParserEngine.resolveUrl(raw, baseUrl) else ""
         }
 
-        val name = str("name").ifBlank { str("title") }
-        val pic = urlField("pic").ifBlank { urlField("cover") }.ifBlank { urlField("img") }
-        val url = urlField("url").ifBlank { urlField("href") }.ifBlank { urlField("link") }
+        val name = str("name")
+        val pic = urlField("pic")
+        val url = urlField("url")
         if (name.isBlank() && pic.isBlank() && url.isBlank()) return null
 
         val id = (url.ifBlank { "${source.id}:$name:$pic" }).hashCode().toString()
@@ -47,9 +47,9 @@ object RuleMapper {
             pic = pic,
             url = url,
             desc = str("desc"),
-            date = str("date").ifBlank { str("lastDate") },
+            date = str("date"),
             duration = str("duration"),
-            remark = str("remark").ifBlank { str("videos") },
+            remark = str("remark"),
             corner = str("corner"),
             type = str("type"),
             number = str("number"),
@@ -61,7 +61,7 @@ object RuleMapper {
             seriesUrl = urlField("seriesUrl"),
             director = str("director"),
             directorUrl = urlField("directorUrl"),
-            actor = str("actor").ifBlank { str("alias") },
+            actor = str("actor"),
             actorUrl = urlField("actorUrl"),
             sourceRuleId = source.id,
             sourceRuleName = source.name,
@@ -116,12 +116,12 @@ object RuleMapper {
                 bust = (m["bust"] as? String)?.trim().orEmpty(),
                 hip = (m["hip"] as? String)?.trim().orEmpty(),
                 waist = (m["waist"] as? String)?.trim().orEmpty(),
-                videos = (m["videos"] as? String)?.trim().orEmpty(),
+                videos = (m["videoCount"] as? String)?.trim().orEmpty(),
             )
         }
 
-        val previews = extractMapList(record["preview"]).mapNotNull { m ->
-            val p = (m["pic"] as? String)?.trim().orEmpty()
+        val previews = extractMapList(record["previews"]).mapNotNull { m ->
+            val p = (m["pic"] as? String)?.trim().orEmpty().ifBlank { (m["url"] as? String)?.trim().orEmpty() }
             if (p.isBlank()) null else WebParserEngine.resolveUrl(p, baseUrl)
         }.distinct()
 
@@ -129,14 +129,14 @@ object RuleMapper {
             mapRecordToVideoItem(m, source, baseUrl)?.copy(groupLabel = fallback.groupLabel)
         }
 
-        val resources = extractMapList(record["resource"]).mapNotNull { m ->
+        val resources = extractMapList(record["resources"]).mapNotNull { m ->
             val rName = (m["name"] as? String)?.trim().orEmpty()
             val rUrl = WebParserEngine.resolveUrl((m["url"] as? String).orEmpty(), baseUrl)
             if (rName.isBlank() && rUrl.isBlank()) null
             else ResourceItem(
                 name = rName.ifBlank { "资源链接" },
                 url = rUrl,
-                size = (m["sizes"] as? String)?.trim().orEmpty().ifBlank { (m["size"] as? String)?.trim().orEmpty() },
+                size = (m["size"] as? String)?.trim().orEmpty(),
                 date = (m["date"] as? String)?.trim().orEmpty(),
                 type = (m["type"] as? String)?.trim().orEmpty(),
             )
@@ -147,7 +147,6 @@ object RuleMapper {
 
         val playUrl = listOf(
             (record["playUrl"] as? String).orEmpty(),
-            (record["videoUrl"] as? String).orEmpty(),
             episodes.firstOrNull()?.url.orEmpty(),
             mergedItem.url,
         ).firstOrNull { it.isNotBlank() }?.let { WebParserEngine.resolveUrl(it, baseUrl) }.orEmpty()
@@ -189,9 +188,9 @@ object RuleMapper {
             lower.contains(".m3u8")
     }
 
-    private val SOURCE_KEYS = listOf("source", "sources", "playSource", "playSources", "lines")
-    private val EPISODE_LIST_KEYS = listOf("episode", "episodes", "items", "list", "playlist", "urls")
-    private val FLAT_EPISODE_KEYS = listOf("episodes", "playlist", "episode")
+    private val SOURCE_KEYS = listOf("sources")
+    private val EPISODE_LIST_KEYS = listOf("episodes")
+    private val FLAT_EPISODE_KEYS = listOf("episodes")
 
     private fun text(value: Any?): String = when (value) {
         is String -> value.trim()
@@ -221,16 +220,13 @@ object RuleMapper {
             return EpisodeItem(name = "第${index + 1}集", url = WebParserEngine.resolveUrl(url, baseUrl), lineName = lineName)
         }
         val m = raw as? Map<*, *> ?: return null
-        val name = text(m["name"]).ifBlank { text(m["title"]) }.ifBlank { "第${index + 1}集" }
-        val rawUrl = listOf("url", "href", "link", "playUrl")
-            .map { text(m[it]) }
-            .firstOrNull { it.isNotBlank() }
-            .orEmpty()
+        val name = text(m["name"]).ifBlank { "第${index + 1}集" }
+        val rawUrl = text(m["url"])
         val url = when {
             rawUrl.isNotBlank() -> WebParserEngine.resolveUrl(rawUrl, baseUrl)
             else -> fallbackUrl
         }
-        if (url.isBlank() && text(m["name"]).isBlank() && text(m["title"]).isBlank()) return null
+        if (url.isBlank() && text(m["name"]).isBlank()) return null
         return EpisodeItem(name = name, url = url, lineName = lineName)
     }
 
@@ -256,7 +252,7 @@ object RuleMapper {
             extractMapList(record[sourceKey]).forEachIndexed { sIdx, m ->
                 val nested = nestedEpisodeList(m)
                 if (nested != null) {
-                    val sourceName = text(m["name"]).ifBlank { text(m["title"]) }.ifBlank { "播放源${sIdx + 1}" }
+                    val sourceName = text(m["name"]).ifBlank { "播放源${sIdx + 1}" }
                     val eps = nested.mapIndexedNotNull { eIdx, e ->
                         parseEpisode(e, eIdx, sourceName, baseUrl, fallbackUrl)
                     }

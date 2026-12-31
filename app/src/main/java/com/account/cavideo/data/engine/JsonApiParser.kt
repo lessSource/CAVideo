@@ -2,6 +2,7 @@ package com.account.cavideo.data.engine
 
 import com.account.cavideo.data.model.EpisodeItem
 import com.account.cavideo.data.model.JsonParseConfig
+import com.account.cavideo.data.model.JsonParseNode
 import com.account.cavideo.data.model.PlaySource
 import com.account.cavideo.data.model.SiteSource
 import com.account.cavideo.data.model.VideoDetail
@@ -20,30 +21,42 @@ object JsonApiParser {
 
     private const val FIXED_VALUE_PREFIX = ":="
 
-    private val macCmsConfig = JsonParseConfig(
-        list = "list",
-        categories = "class",
-        categoryName = "type_name",
-        categoryId = "type_id",
-        fields = linkedMapOf(
-            "id" to "vod_id",
-            "name" to "vod_name",
-            "pic" to "vod_pic",
-            "url" to "vod_id",
-            "remark" to "vod_remarks",
-            "desc" to "vod_content",
-            "type" to "type_name",
-            "date" to "vod_time",
-            "duration" to "vod_duration",
+    private val macCmsFields = linkedMapOf(
+        "id" to "vod_id",
+        "name" to "vod_name",
+        "pic" to "vod_pic",
+        "url" to "vod_id",
+        "remark" to "vod_remarks",
+        "desc" to "vod_content",
+        "type" to "type_name",
+        "date" to "vod_time",
+        "duration" to "vod_duration",
+    )
+
+    private val macCmsHomeConfig = JsonParseConfig(
+        tree = JsonParseNode(
+            path = "$",
+            multiple = false,
+            children = listOf(
+                JsonParseNode(attachKey = "hot", path = "list", multiple = true, fields = macCmsFields),
+                JsonParseNode(attachKey = "categories", path = "class", multiple = true, fields = linkedMapOf("name" to "type_name", "id" to "type_id")),
+            ),
         ),
         detailUrlTemplate = "?ac=detail&ids=\${id}",
     )
 
+    private val macCmsListConfig = JsonParseConfig(
+        tree = JsonParseNode(path = "list", multiple = true, fields = macCmsFields),
+        detailUrlTemplate = "?ac=detail&ids=\${id}",
+    )
+
+    private val macCmsConfig = macCmsListConfig
+
     fun parseMacCmsHome(rawJson: String, source: SiteSource, baseUrl: String): VideoHomeData =
-        parseCustomHome(rawJson, macCmsConfig, source, baseUrl)
+        parseCustomHome(rawJson, macCmsHomeConfig, source, baseUrl)
 
     fun parseMacCmsList(rawJson: String, source: SiteSource, baseUrl: String): List<VideoItem> =
-        parseCustomList(rawJson, macCmsConfig, source, baseUrl)
+        parseCustomList(rawJson, macCmsListConfig, source, baseUrl)
 
     fun parseMacCmsDetail(
         rawJson: String,
@@ -123,55 +136,9 @@ object JsonApiParser {
         source: SiteSource,
         baseUrl: String,
     ): VideoHomeData {
-        val root = parseRoot(rawJson)
-        // 默认 list 对不上时，兼容首页接口把推荐放在 data.recommend 的结构。
-        val listArr = fixedStructure(config.list) ?: readArrayOrFallback(
-            root,
-            config.list,
-            defaultPath = "list",
-            fallbacks = listOf("data.recommend", "recommend", "data.list"),
-        )
-        val items = parseListFromArray(listArr, config, source, baseUrl)
-        // 默认 class 对不上时，兼容首页接口把分类放在 data.categories 的结构。
-        val catArr = fixedStructure(config.categories) ?: readArrayOrFallback(
-            root,
-            config.categories,
-            defaultPath = "class",
-            fallbacks = listOf("data.categories", "categories"),
-        )
-        val categories = buildList {
-            for (i in 0 until catArr.length()) {
-                val obj = catArr.optJSONObject(i) ?: continue
-                val name = readStructureScalar(obj, config.categoryName)
-                val catId = readStructureScalar(obj, config.categoryId)
-                if (name.isBlank()) continue
-                // 分类下的作品可能嵌在 videos 或 works 里，首页分类区要展示这些作品。
-                val fixedWorks = fixedStructure(config.categoryWorks)
-                val worksArr = if (fixedWorks != null) {
-                    fixedWorks
-                } else if (config.categoryWorks.isNotBlank()) {
-                    obj.optJSONArray(config.categoryWorks) ?: JSONArray()
-                } else {
-                    sequenceOf("videos", "works", "list")
-                        .mapNotNull { key -> obj.optJSONArray(key) }
-                        .firstOrNull { it.length() > 0 }
-                        ?: JSONArray()
-                }
-                add(
-                    VideoHomeCategory(
-                        name = name,
-                        id = catId,
-                        works = parseListFromArray(worksArr, config, source, baseUrl),
-                    ),
-                )
-            }
-        }
-        return VideoHomeData(
-            baseUrl = baseUrl,
-            hot = items,
-            categories = categories,
-            filters = source.filters,
-        )
+        val tree = config.tree?.takeIf { it.hasRule() }
+            ?: return VideoHomeData(baseUrl = baseUrl, filters = source.filters)
+        return parseHomeFromTree(parseRoot(rawJson), tree, config, source, baseUrl)
     }
 
     fun parseCustomList(
@@ -179,7 +146,10 @@ object JsonApiParser {
         config: JsonParseConfig,
         source: SiteSource,
         baseUrl: String,
-    ): List<VideoItem> = parseListFromRoot(parseRoot(rawJson), config, source, baseUrl)
+    ): List<VideoItem> {
+        val tree = config.tree?.takeIf { it.hasRule() } ?: return emptyList()
+        return parseListFromTree(parseRoot(rawJson), tree, config, source, baseUrl)
+    }
 
     fun parseCustomDetail(
         rawJson: String,
@@ -188,52 +158,16 @@ object JsonApiParser {
         baseUrl: String,
         fallback: VideoItem? = null,
     ): VideoDetail {
-        val root = parseRoot(rawJson)
-        val arr = fixedStructure(config.list) ?: readArray(root, config.list)
-        val itemObj = (0 until arr.length()).firstNotNullOfOrNull { arr.optJSONObject(it) }
-            ?: (root as? JSONObject)
-            ?: JSONObject()
-        val f = config.fields
-        fun field(key: String): String = f[key]?.let { readMapped(itemObj, it) }.orEmpty()
-
-        val id = field("id").ifBlank { fallback?.id.orEmpty() }
-        val name = field("name").ifBlank { fallback?.name.orEmpty() }
-        val picRaw = field("pic")
-        val pic = (if (isFixedMapping(f["pic"]) && !looksLikeUrl(picRaw)) picRaw else resolveIfPresent(picRaw, baseUrl))
-            .ifBlank { fallback?.pic.orEmpty() }
-        val desc = stripHtmlTags(field("desc")).ifBlank { fallback?.desc.orEmpty() }
-        val playFrom = readMapped(itemObj, f["playFrom"] ?: "vod_play_from")
-        val playUrlRaw = readMapped(itemObj, f["playUrl"] ?: "vod_play_url")
-        val sources = if (playUrlRaw.contains("$") || playUrlRaw.contains("#")) {
-            parseMacCmsPlaySources(playFrom, playUrlRaw, baseUrl)
-        } else {
-            val direct = resolveIfPresent(playUrlRaw, baseUrl)
-            if (direct.isNotBlank()) listOf(PlaySource("默认线路", listOf(EpisodeItem("正片", direct, "默认线路"))))
-            else emptyList()
+        val tree = config.tree?.takeIf { it.hasRule() }
+        if (tree != null) {
+            return parseDetailFromTree(parseRoot(rawJson), tree, config, source, baseUrl, fallback)
         }
-        val episodes = sources.flatMap { it.episodes }
-
-        val item = (fallback ?: VideoItem(id = id, name = name, pic = pic, url = fallback?.url.orEmpty())).copy(
-            id = id,
-            name = name,
-            pic = pic,
-            desc = desc,
-            date = field("date").ifBlank { fallback?.date.orEmpty() },
-            type = field("type").ifBlank { fallback?.type.orEmpty() },
-            duration = field("duration").ifBlank { fallback?.duration.orEmpty() },
-            remark = field("remark").ifBlank { fallback?.remark.orEmpty() },
+        val item = (fallback ?: VideoItem(id = "", name = "", pic = "", url = "")).copy(
             sourceRuleId = source.id,
             sourceRuleName = source.name,
             groupLabel = source.id,
         )
-
-        return VideoDetail(
-            item = item,
-            detailRuleName = source.name,
-            playUrl = episodes.firstOrNull()?.url.orEmpty(),
-            episodes = episodes,
-            sources = sources,
-        )
+        return VideoDetail(item = item, detailRuleName = source.name)
     }
 
     /**
@@ -307,70 +241,15 @@ object JsonApiParser {
     private fun PlaySource.renamed(newName: String): PlaySource =
         copy(name = newName, episodes = episodes.map { it.copy(lineName = newName) })
 
-    private fun parseListFromRoot(
-        root: Any?,
-        config: JsonParseConfig,
-        source: SiteSource,
-        baseUrl: String,
-    ): List<VideoItem> = parseListFromArray(fixedStructure(config.list) ?: readArray(root, config.list), config, source, baseUrl)
-
-    private fun parseListFromArray(
-        arr: JSONArray,
-        config: JsonParseConfig,
-        source: SiteSource,
-        baseUrl: String,
-    ): List<VideoItem> {
-        val f = config.fields
-        return buildList {
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                fun field(key: String): String = f[key]?.let { readMapped(obj, it) }.orEmpty()
-                val rawId = field("id")
-                val name = field("name")
-                val picRaw = field("pic")
-                // 固定值不是链接时原样使用
-                val pic = if (isFixedMapping(f["pic"]) && !looksLikeUrl(picRaw)) picRaw else resolveIfPresent(picRaw, baseUrl)
-                val rawUrl = field("url")
-                val resolvedUrl = when {
-                    rawUrl.startsWith("http://") || rawUrl.startsWith("https://") || rawUrl.startsWith("/") ->
-                        resolveIfPresent(rawUrl, baseUrl)
-                    // 固定的详情地址：不被详情 URL 模板覆盖
-                    isFixedMapping(f["url"]) && rawUrl.isNotBlank() -> rawUrl
-                    usableDetailUrlTemplate(config) && (rawId.isNotBlank() || rawUrl.isNotBlank()) ->
-                        buildDetailUrl(source, config, rawId.ifBlank { rawUrl }, baseUrl)
-                    rawUrl.isNotBlank() -> rawUrl
-                    else -> ""
-                }
-                if (name.isBlank() && resolvedUrl.isBlank()) continue
-                add(
-                    VideoItem(
-                        id = rawId.ifBlank { "${source.id}_${resolvedUrl.hashCode()}" },
-                        name = name.ifBlank { resolvedUrl },
-                        pic = pic,
-                        url = resolvedUrl,
-                        date = field("date"),
-                        type = field("type"),
-                        duration = field("duration"),
-                        desc = stripHtmlTags(field("desc")),
-                        remark = field("remark"),
-                        sourceRuleId = source.id,
-                        sourceRuleName = source.name,
-                        groupLabel = source.id,
-                    ),
-                )
-            }
-        }
-    }
-
     /**
      * 详情 URL 模板应是地址，例如 /detail/${id}。
      * 如果填的是字段名本身（如 vod_id），不能把它当成相对路径拼到域名后面。
      */
-    private fun usableDetailUrlTemplate(config: JsonParseConfig): Boolean {
+    private fun usableDetailUrlTemplate(config: JsonParseConfig, fields: Map<String, String>): Boolean {
         val tpl = config.detailUrlTemplate.trim()
         if (tpl.isBlank()) return false
         if (tpl.contains('{') || tpl.contains('/') || tpl.contains('?') || tpl.contains(':') || tpl.contains('.')) return true
-        val fieldNames = config.fields.values.map { it.trim() }.filter { it.isNotBlank() && !it.startsWith(":=") }
+        val fieldNames = fields.values.map { it.trim() }.filter { it.isNotBlank() && !it.startsWith(":=") }
         return tpl !in fieldNames
     }
 
@@ -397,38 +276,332 @@ object JsonApiParser {
         if (root == null) return null
         val clean = path.trim()
         if (clean.isEmpty() || clean == "$") return root
-        var current: Any? = root
-        for (segment in clean.split(".")) {
-            if (segment.isBlank()) continue
-            current = when (current) {
-                is JSONObject -> current.opt(segment)
-                is JSONArray -> segment.toIntOrNull()?.let { idx -> current.opt(idx) }
+        val segments = clean.split('.').filter { it.isNotEmpty() }
+        return readSegments(root, segments, 0)
+    }
+
+    private fun readSegments(current: Any?, segments: List<String>, index: Int): Any? {
+        if (current == null || current === JSONObject.NULL) return null
+        if (index >= segments.size) return current
+        val segment = segments[index]
+
+        // 通配数组展开：如 rankings[] 或 []，将每个元素的剩余路径结果扁平合并到 JSONArray
+        if (segment.endsWith("[]")) {
+            val prop = segment.dropLast(2)
+            val target: Any? = if (prop.isEmpty()) {
+                current
+            } else {
+                when (current) {
+                    is JSONObject -> if (current.isNull(prop)) null else current.opt(prop)
+                    is JSONArray -> prop.toIntOrNull()?.let { idx ->
+                        if (idx in 0 until current.length() && !current.isNull(idx)) current.opt(idx) else null
+                    }
+                    else -> null
+                }
+            }
+            val arr = target as? JSONArray ?: return null
+            val collected = JSONArray()
+            for (i in 0 until arr.length()) {
+                if (arr.isNull(i)) continue
+                val sub = readSegments(arr.opt(i), segments, index + 1) ?: continue
+                if (sub is JSONArray) {
+                    for (j in 0 until sub.length()) {
+                        if (!sub.isNull(j)) collected.put(sub.opt(j))
+                    }
+                } else if (sub !== JSONObject.NULL) {
+                    collected.put(sub)
+                }
+            }
+            return collected
+        }
+
+        // 支持 prop[0] 下标语法
+        val bracketIdx = segment.indexOf('[')
+        if (bracketIdx > 0 && segment.endsWith(']')) {
+            val prop = segment.substring(0, bracketIdx)
+            val idx = segment.substring(bracketIdx + 1, segment.length - 1).toIntOrNull()
+            if (idx != null && current is JSONObject && !current.isNull(prop)) {
+                val arr = current.opt(prop) as? JSONArray
+                val elem = if (arr != null && idx in 0 until arr.length() && !arr.isNull(idx)) arr.opt(idx) else null
+                return readSegments(elem, segments, index + 1)
+            }
+            return null
+        }
+
+        val next = when (current) {
+            is JSONObject -> if (current.isNull(segment)) null else current.opt(segment)
+            is JSONArray -> segment.toIntOrNull()?.let { idx ->
+                if (idx in 0 until current.length() && !current.isNull(idx)) current.opt(idx) else null
+            }
+            else -> null
+        }
+        return readSegments(next, segments, index + 1)
+    }
+
+    // ---- JSON 节点树求值（方案 A） ----
+
+    private val treeUrlKeys = setOf("url", "href", "link", "playUrl", "videoUrl")
+    private val treePicKeys = setOf("pic", "cover", "img", "backdrop")
+    private val treeGroupChildKeys = listOf("works", "videos", "items", "list")
+
+    internal fun parseTree(
+        root: Any?,
+        node: JsonParseNode,
+        config: JsonParseConfig,
+        source: SiteSource,
+        baseUrl: String,
+    ): List<Map<String, Any?>> {
+        val evaluated = evaluateTreeNodeValue(root, node, config, source, baseUrl) ?: return emptyList()
+        @Suppress("UNCHECKED_CAST")
+        return when (evaluated) {
+            is List<*> -> evaluated.filterIsInstance<Map<String, Any?>>()
+            is Map<*, *> -> listOf(evaluated as Map<String, Any?>)
+            else -> emptyList()
+        }
+    }
+
+    private fun resolveNodeTarget(context: Any?, path: String): Any? {
+        val raw = path.trim()
+        if (raw.isEmpty() || raw == "$") return context
+        if (raw.startsWith(FIXED_VALUE_PREFIX)) {
+            val text = raw.removePrefix(FIXED_VALUE_PREFIX).trim()
+            return when {
+                text.startsWith("[") -> runCatching { JSONArray(text) }.getOrNull()
+                text.startsWith("{") -> runCatching { JSONObject(text) }.getOrNull()
                 else -> null
             }
-            if (current == null || current == JSONObject.NULL) return null
         }
-        return current
+        val cleanPath = if (raw.startsWith("=:=")) raw.removePrefix("=") else raw
+        return readPath(context, cleanPath)
+    }
+
+    private fun evaluateTreeNodeValue(
+        context: Any?,
+        node: JsonParseNode,
+        config: JsonParseConfig,
+        source: SiteSource,
+        baseUrl: String,
+    ): Any? {
+        val target = resolveNodeTarget(context, node.path)
+            ?: return if (node.multiple == true) emptyList<Map<String, Any?>>() else null
+
+        val treatAsArray = node.multiple ?: (target is JSONArray)
+        if (treatAsArray) {
+            val list = when (target) {
+                is JSONArray -> (0 until target.length()).mapNotNull { target.optJSONObject(it) }
+                is JSONObject -> listOf(target)
+                else -> emptyList()
+            }
+            return list.mapNotNull { obj ->
+                val rec = evaluateTreeObject(obj, node, config, source, baseUrl)
+                rec.takeIf { it.isNotEmpty() }
+            }
+        }
+
+        val singleObj = when (target) {
+            is JSONObject -> target
+            is JSONArray -> (0 until target.length()).firstNotNullOfOrNull { target.optJSONObject(it) }
+            else -> null
+        } ?: return null
+        val rec = evaluateTreeObject(singleObj, node, config, source, baseUrl)
+        return rec.takeIf { it.isNotEmpty() }
+    }
+
+    private fun evaluateTreeObject(
+        obj: JSONObject,
+        node: JsonParseNode,
+        config: JsonParseConfig,
+        source: SiteSource,
+        baseUrl: String,
+    ): Map<String, Any?> {
+        val record = linkedMapOf<String, Any?>()
+        val fields = node.fields
+
+        for ((rawKey, rawMapping) in fields) {
+            val key = rawKey.trim()
+            val mapping = rawMapping.trim()
+            if (key.isBlank() || mapping.isBlank()) continue
+            var value = readMapped(obj, mapping)
+            if (value.isBlank()) continue
+
+            when {
+                key == "desc" -> value = stripHtmlTags(value)
+                key in treePicKeys -> {
+                    if (!(isFixedMapping(mapping) && !looksLikeUrl(value))) {
+                        value = resolveIfPresent(value, baseUrl)
+                    }
+                }
+                key in treeUrlKeys -> {
+                    value = when {
+                        looksLikeUrl(value) -> resolveIfPresent(value, baseUrl)
+                        isFixedMapping(mapping) -> value
+                        key == "url" && usableDetailUrlTemplate(config, fields) ->
+                            buildDetailUrl(source, config, value, baseUrl)
+                        else -> value
+                    }
+                }
+            }
+            if (value.isNotBlank()) record[key] = value
+        }
+
+        if (!record.containsKey("url") && record["id"] is String) {
+            val idVal = (record["id"] as String).trim()
+            if (idVal.isNotBlank() && usableDetailUrlTemplate(config, fields)) {
+                val built = buildDetailUrl(source, config, idVal, baseUrl)
+                if (built.isNotBlank()) record["url"] = built
+            }
+        }
+
+        for (child in node.children) {
+            val attachKey = child.attachKey.trim()
+            if (attachKey.isBlank()) continue
+            val childVal = evaluateTreeNodeValue(obj, child, config, source, baseUrl)
+            if (childVal != null) {
+                record[attachKey] = childVal
+            }
+        }
+
+        return record
+    }
+
+    private fun parseHomeFromTree(
+        root: Any,
+        tree: JsonParseNode,
+        config: JsonParseConfig,
+        source: SiteSource,
+        baseUrl: String,
+    ): VideoHomeData {
+        val records = parseTree(root, tree, config, source, baseUrl)
+        VideoHomeParser.parseFromRecords(records, baseUrl, source)?.let { return it }
+
+        // 兼容顶层节点直接产出分组数组（如排行榜 data.rankings -> works/videos）
+        val hasGrouped = records.any { rec -> treeGroupChildKeys.any { rec[it] is List<*> } }
+        if (hasGrouped) {
+            val normalized = records.map { rec ->
+                if (rec["works"] is List<*>) rec
+                else {
+                    val altKey = treeGroupChildKeys.firstOrNull { rec[it] is List<*> }
+                    if (altKey != null) rec + ("works" to rec[altKey]) else rec
+                }
+            }
+            VideoHomeParser.parseFromRecords(listOf(mapOf("categories" to normalized)), baseUrl, source)?.let {
+                return it
+            }
+        }
+
+        val hot = records.mapNotNull { mapTreeRecordToVideoItem(it, source, baseUrl) }
+        return VideoHomeData(
+            baseUrl = baseUrl,
+            hot = hot,
+            categories = emptyList(),
+            filters = source.filters,
+        )
+    }
+
+    private val treeListContainerKeys = listOf(
+        "works", "videos", "items", "list",
+        "categories", "sections", "groups", "rankings", "tabs", "hot",
+    )
+
+    private fun parseListFromTree(
+        root: Any,
+        tree: JsonParseNode,
+        config: JsonParseConfig,
+        source: SiteSource,
+        baseUrl: String,
+    ): List<VideoItem> {
+        val records = parseTree(root, tree, config, source, baseUrl)
+        return buildList {
+            for (rec in records) {
+                collectTreeVideoItems(rec, inheritedType = "", source = source, baseUrl = baseUrl, out = this)
+            }
+        }
+    }
+
+    private fun collectTreeVideoItems(
+        rec: Map<String, Any?>,
+        inheritedType: String,
+        source: SiteSource,
+        baseUrl: String,
+        out: MutableList<VideoItem>,
+    ) {
+        val containerKeys = treeListContainerKeys.filter { key ->
+            val list = rec[key] as? List<*>
+            list != null && list.any { it is Map<*, *> }
+        }
+        if (containerKeys.isNotEmpty()) {
+            val groupType = (rec["type"] as? String)?.trim().orEmpty()
+                .ifBlank { (rec["name"] as? String)?.trim().orEmpty() }
+                .ifBlank { (rec["title"] as? String)?.trim().orEmpty() }
+                .ifBlank { inheritedType }
+            for (key in containerKeys) {
+                val children = (rec[key] as? List<*>).orEmpty()
+                for (entry in children) {
+                    @Suppress("UNCHECKED_CAST")
+                    val childMap = entry as? Map<String, Any?> ?: continue
+                    collectTreeVideoItems(childMap, groupType, source, baseUrl, out)
+                }
+            }
+            return
+        }
+        val enriched = if (inheritedType.isNotBlank() && (rec["type"] as? String).isNullOrBlank()) {
+            rec + ("type" to inheritedType)
+        } else rec
+        mapTreeRecordToVideoItem(enriched, source, baseUrl)?.let { out.add(it) }
+    }
+
+    private fun mapTreeRecordToVideoItem(
+        record: Map<String, Any?>,
+        source: SiteSource,
+        baseUrl: String,
+    ): VideoItem? {
+        val mapped = RuleMapper.mapRecordToVideoItem(record, source, baseUrl) ?: return null
+        val explicitId = (record["id"] as? String)?.trim().orEmpty()
+        return if (explicitId.isNotBlank()) mapped.copy(id = explicitId) else mapped
+    }
+
+    private fun parseDetailFromTree(
+        root: Any,
+        tree: JsonParseNode,
+        config: JsonParseConfig,
+        source: SiteSource,
+        baseUrl: String,
+        fallback: VideoItem?,
+    ): VideoDetail {
+        val records = parseTree(root, tree, config, source, baseUrl)
+        val record = records.firstOrNull().orEmpty()
+        val id = (record["id"] as? String)?.trim().orEmpty().ifBlank { fallback?.id.orEmpty() }
+        val name = (record["name"] as? String)?.trim().orEmpty().ifBlank { fallback?.name.orEmpty() }
+        val pic = (record["pic"] as? String)?.trim().orEmpty().ifBlank { fallback?.pic.orEmpty() }
+        val url = (record["url"] as? String)?.trim().orEmpty().ifBlank { fallback?.url.orEmpty() }
+        val baseFallback = (fallback ?: VideoItem(id = id, name = name, pic = pic, url = url)).copy(
+            id = id.ifBlank { fallback?.id.orEmpty() },
+            sourceRuleId = source.id,
+            sourceRuleName = source.name,
+            groupLabel = source.id,
+        )
+        val detail = RuleMapper.mapRecordToVideoDetail(baseFallback, record, source, baseUrl)
+        val fixedItem = if (id.isNotBlank()) detail.item.copy(id = id) else detail.item
+        if (detail.sources.isNotEmpty()) {
+            return detail.copy(item = fixedItem)
+        }
+        val playUrlStr = (record["playUrl"] as? String).orEmpty().ifBlank { (record["vod_play_url"] as? String).orEmpty() }
+        val playFromStr = (record["playFrom"] as? String).orEmpty().ifBlank { (record["vod_play_from"] as? String).orEmpty() }
+        if (playUrlStr.isNotBlank()) {
+            val macSources = parseMacCmsPlaySources(playFromStr, playUrlStr, baseUrl)
+            val eps = macSources.flatMap { it.episodes }
+            return detail.copy(
+                item = fixedItem,
+                sources = macSources,
+                episodes = eps,
+                playUrl = eps.firstOrNull()?.url.orEmpty(),
+            )
+        }
+        return detail.copy(item = fixedItem)
     }
 
     private fun readArray(root: Any?, path: String): JSONArray =
         (readPath(root, path) as? JSONArray) ?: JSONArray()
-
-    private fun readArrayOrFallback(
-        root: Any?,
-        path: String,
-        defaultPath: String,
-        fallbacks: List<String>,
-    ): JSONArray {
-        val configured = readArray(root, path)
-        if (configured.length() > 0) return configured
-        val normalized = path.trim()
-        if (normalized.isNotEmpty() && normalized != defaultPath) return configured
-        for (fallback in fallbacks) {
-            val arr = readArray(root, fallback)
-            if (arr.length() > 0) return arr
-        }
-        return configured
-    }
 
     /**
      * 字段对应的值默认是接口字段路径。
@@ -441,36 +614,6 @@ object JsonApiParser {
         }
         val path = if (mapping.startsWith("=" + FIXED_VALUE_PREFIX)) mapping.substring(1) else mapping
         return readString(root, path)
-    }
-
-    /**
-     * JSON 结构字段（list / categories / categoryWorks）的固定值：
-     * 以 ":=" 开头时，后面是 JSON 字面量（数组或对象），直接作为结构，不再从接口返回里读取。
-     * 数组直接使用；对象当作只有一项的数组。解析失败或不是数组/对象时返回空数组，不抛错。
-     * 不是固定值时返回 null，调用方按原来的路径逻辑读取。
-     */
-    private fun fixedStructure(stored: String): JSONArray? {
-        if (!stored.startsWith(FIXED_VALUE_PREFIX)) return null
-        val text = stored.substring(FIXED_VALUE_PREFIX.length).trim()
-        if (text.isEmpty()) return JSONArray()
-        return try {
-            when {
-                text.startsWith("[") -> JSONArray(text)
-                text.startsWith("{") -> JSONArray().put(JSONObject(text))
-                else -> JSONArray()
-            }
-        } catch (_: Exception) {
-            JSONArray()
-        }
-    }
-
-    /** 标量结构字段（categoryName / categoryId）：固定值直接返回，否则按原来的路径逻辑读取 */
-    private fun readStructureScalar(obj: JSONObject, stored: String): String {
-        if (stored.startsWith(FIXED_VALUE_PREFIX)) {
-            return stored.substring(FIXED_VALUE_PREFIX.length).trim()
-        }
-        val path = if (stored.startsWith("=" + FIXED_VALUE_PREFIX)) stored.substring(1) else stored
-        return readString(obj, path)
     }
 
     private fun isFixedMapping(mapping: String?): Boolean =

@@ -160,7 +160,7 @@ fun MineScreen(
                     Column {
                         SettingRow(
                             icon = Icons.Rounded.Tune,
-                            title = "站点源管理 (v2)",
+                            title = "站点源管理",
                             subtitle = "已导入 ${sources.size} 个站点源 · 支持 HTML / JSON / MacCMS",
                             onClick = onOpenRuleManager,
                         )

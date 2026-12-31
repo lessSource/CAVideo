@@ -39,4 +39,14 @@ class ListTargetSelectionTest {
         assertEquals("list:hot", s.preferredListTarget("list:hot"))
         assertEquals("search", s.preferredListTarget("list:gone"))
     }
+
+    @Test
+    fun listsWinOverCategoryWhenSearchMissing() {
+        val s = source(
+            endpoints = listOf(SiteEndpointType.HOME, SiteEndpointType.CATEGORY, SiteEndpointType.DETAIL),
+            lists = listOf(SiteListEndpoint(key = "2", title = "排行榜")),
+        )
+        assertEquals("list:2", s.preferredListTarget("search"))
+        assertEquals("category", s.preferredListTarget("category"))
+    }
 }

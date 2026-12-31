@@ -24,9 +24,9 @@ class RuleMapperPlaySourceTest {
         "name" to "法医罪影",
         "pic" to "https://snzypic.vip/upload/vod/20261219-1/e05887d5068a14a72e2b7ed5cb6ac264.jpg",
         "url" to "",
-        "source" to listOf(
-            mapOf("name" to "红牛云播", "episode" to episodes("5", 16)),
-            mapOf("name" to "天堂云播", "episode" to episodes("4", 16)),
+        "sources" to listOf(
+            mapOf("name" to "红牛云播", "episodes" to episodes("5", 16)),
+            mapOf("name" to "天堂云播", "episodes" to episodes("4", 16)),
         ),
     )
 
@@ -65,7 +65,7 @@ class RuleMapperPlaySourceTest {
                 mapOf(
                     "name" to "线路A",
                     "episodes" to listOf(
-                        mapOf("title" to "第1集", "href" to "https://cdn.example.com/a1.m3u8"),
+                        mapOf("name" to "第1集", "url" to "https://cdn.example.com/a1.m3u8"),
                         "/play/a2",
                     ),
                 ),
@@ -103,7 +103,7 @@ class RuleMapperPlaySourceTest {
 
         val emptySource = RuleMapper.mapRecordToVideoDetail(
             fallback,
-            mapOf("name" to "法医罪影", "source" to emptyList<Any>()),
+            mapOf("name" to "法医罪影", "sources" to emptyList<Any>()),
             rule,
             baseUrl,
         )

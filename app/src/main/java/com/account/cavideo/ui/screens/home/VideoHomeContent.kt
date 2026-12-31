@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import com.account.cavideo.data.engine.VideoHomeParser
 import com.account.cavideo.data.model.VideoHomeCategory
 import com.account.cavideo.data.model.VideoHomeCategoryState
 import com.account.cavideo.data.model.VideoHomeData
@@ -171,7 +172,16 @@ fun VideoHomeContent(
                     columns = columns,
                     videoLayout = videoLayout,
                     onOpenDetail = onOpenDetail,
-                    onOpenCategoryMore = onOpenCategoryMore,
+                    onOpenCategoryMore = { categoryName, categoryId, categoryUrl ->
+                        val targetIdx = videoHome.categories.indexOfFirst {
+                            it.name == categoryName || (categoryId.isNotBlank() && it.id == categoryId)
+                        }
+                        if (targetIdx >= 0) {
+                            scope.launch { switchTo(targetIdx + 1) }
+                        } else {
+                            onOpenCategoryMore(categoryName, categoryId, categoryUrl)
+                        }
+                    },
                     refreshing = homeRefreshing,
                     onRefresh = onRefreshHome,
                     onLoadMore = onLoadMoreHome,
@@ -604,8 +614,8 @@ private fun VideoHomeFilterBar(
         if (collapsible) {
             // 头部栏固定在筛选区顶部，展开 / 收起按钮位置不变
             val summary = groups.joinToString(" / ") { group ->
-                val id = selectedFilters[group.paramKey].orEmpty()
-                group.options.firstOrNull { id.isNotBlank() && it.id == id }?.name ?: "全部"
+                val id = VideoHomeParser.effectiveSelection(group, selectedFilters)
+                group.options.firstOrNull { it.id == id }?.name ?: group.options.firstOrNull()?.name.orEmpty()
             }
             Row(
                 modifier = Modifier
@@ -648,20 +658,14 @@ private fun VideoHomeFilterBar(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 groups.forEach { group ->
-                    val currentId = selectedFilters[group.paramKey].orEmpty()
+                    val currentId = VideoHomeParser.effectiveSelection(group, selectedFilters)
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        item(key = "${group.paramKey}:all") {
-                            FilterChipItem(
-                                label = "全部",
-                                selected = currentId.isBlank(),
-                                onClick = { onSelectFilter(group.paramKey, "") },
-                            )
-                        }
+                        // 只显示配置里的选项：需要「全部」时由配置自己提供（如 { "id": "", "name": "全部" }）
                         items(group.options, key = { opt -> "${group.paramKey}:${opt.id}:${opt.name}" }) { option ->
-                            val selected = option.id.isNotBlank() && currentId == option.id
+                            val selected = currentId == option.id
                             FilterChipItem(
                                 label = option.name,
                                 selected = selected,

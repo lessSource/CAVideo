@@ -553,7 +553,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectVideoHomeFilter(categoryName: String, paramKey: String, optionId: String) {
         updateCategoryState(categoryName) { state ->
             val updated = state.selectedFilters.toMutableMap()
-            if (optionId.isBlank()) updated.remove(paramKey) else updated[paramKey] = optionId
+            // 空字符串也是有效选项值（配置里的「全部」），保留键以便区分「选了全部」和「未选择」
+            updated[paramKey] = optionId
             state.copy(selectedFilters = updated)
         }
         loadVideoHomeCategory(categoryName, force = true)
@@ -635,7 +636,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectSearchFilter(key: String, optionId: String) {
         _searchState.update { st ->
             val next = st.selectedFilters.toMutableMap()
-            if (optionId.isBlank()) next.remove(key) else next[key] = optionId
+            next[key] = optionId
             if (key == HOME_CATEGORY_KEY) {
                 // 切换首页分类：换用该分类的地址与筛选组
                 val kept = next.filterKeys { it == HOME_CATEGORY_KEY }
@@ -1062,7 +1063,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             pic = WebParserEngine.resolveUrl(str("pic"), finalUrl).ifBlank { it.pic },
                             desc = str("desc").ifBlank { it.desc },
                             videos = str("videos").ifBlank { str("number") }.ifBlank { it.videos },
-                            lastDate = str("lastDate").ifBlank { str("time") }.ifBlank { it.lastDate },
+                            lastDate = str("date").ifBlank { str("time") }.ifBlank { it.lastDate },
                             works = works,
                             isLoading = false,
                             error = null,
@@ -1121,7 +1122,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 baseItem = item,
                 detail = null,
                 isLoading = false,
-                error = "未找到可用的详情端点，请在规则管理中导入站点源 v2",
+                error = "未找到可用的详情端点，请在规则管理中导入站点源 v3",
             )
             return
         }
@@ -1222,7 +1223,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             bust = str("bust").ifBlank { actor.height },
                             waist = str("waist").ifBlank { actor.height },
                             hip = str("hip").ifBlank { actor.height },
-                            videos = str("videos").ifBlank { actor.videos },
+                            videos = str("videoCount").ifBlank { actor.videos },
                         )
                         val rawWorks = (first["works"] as? List<*>)?.filterIsInstance<Map<String, Any?>>().orEmpty()
                         val works = rawWorks.mapNotNull { RuleMapper.mapRecordToVideoItem(it, source, finalUrl) }
@@ -1835,10 +1836,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         mode: AppRuleMode = AppRuleMode.VIDEO,
     ): Result<SiteSource> = runCatching {
         require(baseUrl.trim().startsWith("http")) { "请填写完整的 http(s):// 接口地址" }
-        val cfg = JsonParseConfig(
-            list = listPath.trim().ifBlank { "list" },
-            categories = categoriesPath.trim().ifBlank { "class" },
-            detailUrlTemplate = detailUrlTemplate.trim(),
+        val cfg = JsonParseConfig.preset(
+            listPath = listPath,
+            categoriesPath = categoriesPath,
+            detailUrlTemplate = detailUrlTemplate,
         )
         val source = SiteSource.jsonPreset(name = name, baseUrl = baseUrl, jsonConfig = cfg, mode = mode)
         upsertSource(source)
@@ -1943,10 +1944,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun exportAllSourcesJson(): String = repo.exportSourcesJson(_sources.value)
 
-    fun exportCompatibleSourcesJson(): Result<String> = runCatching {
-        SiteSourceBundle(version = 2, sources = _sources.value).toJson().toString(2)
-    }
-
     fun exportSingleSourceJson(source: SiteSource): String =
         SiteSourceBundle(version = 3, sources = listOf(source)).toJson().toString(2)
 
@@ -1994,7 +1991,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 Build.PRODUCT.contains("sdk", true)
             val hint = "如果在模拟器中运行，可在电脑执行 adb reverse tcp:$port tcp:$port，然后访问 http://127.0.0.1:$port"
             _pcUploadInfo.value = PcUploadInfo(urls, if (emulator || urls.isEmpty()) hint else null)
-            _pcUploadStatus.value = "等待电脑上传站点源 v2 / v3 JSON…"
+            _pcUploadStatus.value = "等待电脑上传站点源 v3 JSON…"
             true
         } catch (e: Exception) {
             server.stop()

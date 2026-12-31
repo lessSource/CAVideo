@@ -156,7 +156,7 @@ internal fun ImportJsonDialog(
     val check = remember(text) { checkSourcesJson(text) }
 
     AppDialog(
-        title = "导入站点源 v2 JSON",
+        title = "导入站点源 v3 JSON",
         subtitle = "支持 WorkBench 导出的批量或单个站点源",
         icon = Icons.Rounded.UploadFile,
         onDismiss = onDismiss,
@@ -174,7 +174,7 @@ internal fun ImportJsonDialog(
             JsonCodeBox(
                 value = text,
                 onValueChange = { text = it },
-                placeholder = "在此粘贴 Site Source v2 JSON",
+                placeholder = "在此粘贴 Site Source v3 JSON",
                 actions = {
                     MiniAction(Icons.Rounded.ContentPaste, "粘贴") {
                         clipboard.getText()?.text?.let { text = it }
@@ -299,7 +299,7 @@ internal fun PcUploadDialog(
         dismissOnOutsideOrBack = false,
         content = {
             Text(
-                "在电脑浏览器打开下面的地址，上传 Site Source v2 JSON：",
+                "在电脑浏览器打开下面的地址，上传 Site Source v3 JSON：",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
             )

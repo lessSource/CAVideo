@@ -19,19 +19,17 @@ import java.io.File
 class AppRepository(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("cavideo_prefs", Context.MODE_PRIVATE)
-    private val legacySources = File(context.filesDir, "site_sources_v2.json")
     private val sourcesFile = android.util.AtomicFile(File(context.filesDir, "site_sources.json"))
     private val favoritesFile = File(context.filesDir, "favorites.json")
     private val historyFile = File(context.filesDir, "watch_history.json")
 
     @Synchronized
     fun loadSources(): List<SiteSource> {
-        val text = when {
-            sourcesFile.baseFile.exists() || File(sourcesFile.baseFile.path + ".bak").exists() -> sourcesFile.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
-            legacySources.exists() -> legacySources.readText(Charsets.UTF_8)
-            else -> return emptyList()
+        if (!sourcesFile.baseFile.exists() && !File(sourcesFile.baseFile.path + ".bak").exists()) {
+            return emptyList()
         }
-        if (JSONObject(text).let { it.optInt("version") in 2..3 && it.optJSONArray("sources")?.length() == 0 }) return emptyList()
+        val text = sourcesFile.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
+        if (JSONObject(text).let { it.optInt("version") == 3 && it.optJSONArray("sources")?.length() == 0 }) return emptyList()
         return SiteSourceBundle.parseImportJson(text)
     }
 

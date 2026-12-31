@@ -1,65 +1,163 @@
 package com.account.cavideo.data.engine
 
-import com.account.cavideo.data.model.*
+import com.account.cavideo.data.model.SiteSourceBundle
+import com.account.cavideo.data.model.VideoHomeCategory
+import com.account.cavideo.data.model.VideoHomeFilterConfig
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class SiteProtocolV3Test {
-    private fun sample(name: String) = checkNotNull(javaClass.getResource("/site-protocol/$name")).readText()
-    private val old by lazy { SiteSourceBundle.parseImportJson(sample("site-sources-v2.json")) }
-    private val new by lazy { SiteSourceBundle.parseImportJson(sample("site-sources-v3.json")) }
-    private val cases by lazy { JSONObject(sample("cases.json")) }
-    private fun targets(s: SiteSource) = s.endpoints.values.toList() + s.lists.map { it.asEndpoint() }
+    private fun bundle(sourceExtra: String) = JSONObject(
+        """{"version":3,"rules":[{"key":"r","parse":{"type":"maccms"}}],"sources":[{"id":"duoduo","baseUrl":"https://example.invalid","endpoints":{"home":{"ruleKey":"r"}},SOURCE}]}"""
+            .replace("SOURCE", sourceExtra)
+    )
 
-    @Test fun everyReferenceAndRequestMatchesAndSurvivesRestart() {
-        assertEquals(7, new.size); assertEquals(old, new)
-        var refs = 0
-        for ((before, after) in old.zip(new)) for ((a,b) in targets(before).zip(targets(after))) {
-            val params = mapOf("keyword" to "test", "id" to "17", "vod_id" to "17", "sort" to "popular")
-            assertEquals(SiteRequestBuilder.build(before,a,params,page=2), SiteRequestBuilder.build(after,b,params,page=2)); refs++
-        }
-        assertEquals(35, refs)
-        val saved = SiteSourceBundle(version=3, sources=new).toJson().toString()
-        assertEquals(new, SiteSourceBundle.parseImportJson(saved))
-        val extra = new.first { it.id=="duoduo" }.endpoint(SiteEndpointType.DETAIL)!!.extraRequest!!
-        val result = JsonApiParser.parseDetailExtraSources("""{"data":[{"site_name":"补充线路","vod_play_url":"一${'$'}/e1#二${'$'}/e2"}]}""",extra,"https://example.invalid/test")
-        assertEquals("补充线路", result.single().name); assertEquals(2,result.single().episodes.size)
+    private val pooled = """
+        "filterPool": {
+          "sort": [{"id":"hits","name":"人气"},{"id":"time","name":"最新"}],
+          "year": ["2026","2025",{"id":"","name":"全部"}]
+        },
+        "filters": [
+          {"key":"电影","default":"/f?sort=hits","url":"/f?sort=SORT&year=YEAR","filter":{"type":["动作","喜剧"],"year":"@year","sort":"@sort"}},
+          {"key":"剧集","default":"/f?sort=hits","url":"/f?sort=SORT&year=YEAR","filter":{"type":["爱情"],"year":"@year","sort":"@sort"}}
+        ]
+    """.replace("SORT", "$" + "{sort}").replace("YEAR", "$" + "{year}")
+
+    @Test fun filterPoolReferencesAndStringOptionsDecode() {
+        val source = SiteSourceBundle.parseImportJson(bundle(pooled).toString()).single()
+        assertEquals(listOf("电影", "剧集"), source.filters.map { it.key })
+        val movie = source.filters[0]
+        assertEquals(setOf("type", "year", "sort"), movie.groups.map { it.paramKey }.toSet())
+        assertEquals(listOf("动作", "喜剧"), movie.groups.first { it.paramKey == "type" }.options.map { it.id })
+        assertEquals(listOf("动作", "喜剧"), movie.groups.first { it.paramKey == "type" }.options.map { it.name })
+        val year = movie.groups.first { it.paramKey == "year" }.options
+        assertEquals(listOf("2026", "2025", ""), year.map { it.id })
+        assertEquals(listOf("2026", "2025", "全部"), year.map { it.name })
+        assertEquals(listOf("hits", "time"), movie.groups.first { it.paramKey == "sort" }.options.map { it.id })
+        assertEquals(listOf("人气", "最新"), movie.groups.first { it.paramKey == "sort" }.options.map { it.name })
+        assertEquals(year, source.filters[1].groups.first { it.paramKey == "year" }.options)
     }
 
-    @Test fun identicalNonEmptyOutputsForAll28Rules() {
-        val keys = mutableSetOf<String>()
-        for ((before,after) in old.zip(new)) for ((a,b) in targets(before).zip(targets(after))) {
-            if (!keys.add(a.ruleKey)) continue
-            val expectation = cases.getJSONArray(a.ruleKey); val input=sample(expectation.getString(0)); val url="https://example.invalid/test"; val expected=expectation.getString(1)
-            if (a.parse.type==SiteParseType.HTML) {
-                val prev=WebParserEngine.parseHtml(input,a.parse.rule!!,url); val next=WebParserEngine.parseHtml(input,b.parse.rule!!,url)
-                assertNull(a.ruleKey,prev.error); assertNull(b.ruleKey,next.error); assertEquals(a.ruleKey,prev.records,next.records)
-                assertTrue("${a.ruleKey} expected $expected; got ${next.records}",next.records.toString().contains(expected))
-                if(a.ruleKey=="home-92a96bc0") {
-                    val home=VideoHomeParser.parseFromRecords(next.records,url,after)!!
-                    assertEquals(listOf("分类甲","分类乙"),home.categories.map { it.name }); assertEquals(listOf("作品甲","作品乙"),home.categories.map { it.works.single().name }); assertTrue(home.hot.first().pic.endsWith("/lazy.jpg"))
-                }
-                if(a.ruleKey=="player") assertEquals(listOf(1,2),RuleMapper.parsePlaySources(next.records.first(),url).map { it.episodes.size })
-                if(a.ruleKey=="detail-049311ba") assertTrue(next.records.first().keys.containsAll(listOf("users","preview","works","resource","source")))
-            } else {
-                fun parse(ep:SiteEndpoint, site: SiteSource): Any = when(a.ruleKey){
-                    "home" -> JsonApiParser.parseCustomHome(input,ep.parse.json!!,site,url)
-                    "detail" -> JsonApiParser.parseCustomDetail(input,ep.parse.json!!,site,url)
-                    else -> JsonApiParser.parseCustomList(input,ep.parse.json!!,site,url)
-                }
-                val next=parse(b,after);assertEquals(parse(a,before),next);assertTrue("${a.ruleKey}: $expected",next.toString().contains(expected))
-            }
-        }
-        assertEquals(28,keys.size); assertEquals(cases.keys().asSequence().toSet(),keys)
+    @Test fun filterPoolRoundTripEncodeKeepsPoolAndShorthand() {
+        val sources = SiteSourceBundle.parseImportJson(bundle(pooled).toString())
+        val saved = SiteSourceBundle(version = 3, sources = sources).toJson()
+        val site = saved.getJSONArray("sources").getJSONObject(0)
+        val pool = site.getJSONObject("filterPool")
+        assertTrue(pool.has("sort"))
+        assertTrue(pool.has("year"))
+        assertEquals("2026", pool.getJSONArray("year").get(0))
+        val all = pool.getJSONArray("year").getJSONObject(2)
+        assertEquals("", all.getString("id"))
+        assertEquals("全部", all.getString("name"))
+        assertEquals("hits", pool.getJSONArray("sort").getJSONObject(0).getString("id"))
+        val movie = site.getJSONArray("filters").getJSONObject(0).getJSONObject("filter")
+        assertEquals("@year", movie.getString("year"))
+        assertEquals("@sort", movie.getString("sort"))
+        assertEquals("动作", movie.getJSONArray("type").get(0))
+        // 再次导入结果一致
+        assertEquals(sources, SiteSourceBundle.parseImportJson(saved.toString()))
     }
 
-    @Test fun templatesNewModesAndLosslessExport() {
-        val doc=JSONObject("""{"version":3,"defaults":{"field":{"trim":true}},"templates":{"base":{"fields":{"value":{"selectorMode":"all","selectors":[{"selector":"i"}]}}},"child":{"extends":"base"}},"rules":[{"key":"r","parse":{"type":"html","config":{"extends":"child","fields":{"first":{"selectorMode":"firstMatch","selectors":[{"selector":"i"},{"selector":"b"}],"defaultValue":"absent"}}}}}],"sources":[{"id":"demo","baseUrl":"https://example.invalid","endpoints":{"home":{"ruleKey":"r"}}}]}""")
-        val sources=SiteSourceBundle.parseImportJson(doc.toString());val tree=sources.single().endpoint(SiteEndpointType.HOME)!!.parse.rule!!
-        val r=WebParserEngine.parseHtml("<i></i><i>A</i><i>A</i><b>B</b>",tree).records.single();assertEquals(listOf("A","A"),r["value"]);assertEquals("absent",r["first"])
-        assertEquals(sources, SiteSourceBundle.parseImportJson(SiteSourceBundle(version=3,sources=sources).toJson().toString()))
-        assertTrue(runCatching { SiteSourceBundle(version=2,sources=sources).toJson() }.isFailure)
-        doc.getJSONObject("templates").getJSONObject("base").put("extends","child");val bad=runCatching { SiteSourceBundle.parseImportJson(doc.toString()) }.exceptionOrNull();assertTrue(bad?.message.orEmpty().contains("extends"))
+    @Test fun identicalInlineDimensionsArePooledOnEncode() {
+        val inline = """
+          "filters": [
+            {"key":"电影","filter":{"sort":[{"id":"hits","name":"人气"}],"year":[{"id":"2026","name":"2026"}]}},
+            {"key":"剧集","filter":{"sort":[{"id":"hits","name":"人气"}],"year":[{"id":"2025","name":"2025"}]}}
+          ]
+        """
+        val sources = SiteSourceBundle.parseImportJson(bundle(inline).toString())
+        val site = SiteSourceBundle(version = 3, sources = sources).toJson().getJSONArray("sources").getJSONObject(0)
+        assertEquals("@sort", site.getJSONArray("filters").getJSONObject(1).getJSONObject("filter").getString("sort"))
+        assertEquals("2026", site.getJSONArray("filters").getJSONObject(0).getJSONObject("filter").getJSONArray("year").get(0))
+        assertEquals(1, site.getJSONObject("filterPool").length())
+    }
+
+    @Test fun missingPoolReferenceReportsPath() {
+        val bad = """"filterPool": {"sort": ["hits"]}, "filters": [{"key":"电影","filter":{"year":"@missing"}}]"""
+        val error = runCatching { SiteSourceBundle.parseImportJson(bundle(bad).toString()) }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertTrue(error?.message.orEmpty(), error?.message.orEmpty().contains("sources[0].filters[0].filter.year：找不到筛选池定义：missing"))
+    }
+
+    @Test fun emptyIdAllOptionSurvivesAndBuildsUrl() {
+        val cfg = """"filters": [{"key":"电影","default":"/list","url":"/list?type=TYPE&sort=SORT","filter":{"type":[{"id":"","name":"全部"},"动作"],"sort":[{"id":"hits","name":"人气"},{"id":"time","name":"最新"}]}}]"""
+            .replace("TYPE", "$" + "{type}").replace("SORT", "$" + "{sort}")
+        val source = SiteSourceBundle.parseImportJson(bundle(cfg).toString()).single()
+        val filter = source.filters.single()
+        val type = filter.groups.first { it.paramKey == "type" }
+        val sort = filter.groups.first { it.paramKey == "sort" }
+        assertEquals(listOf("", "动作"), type.options.map { it.id })
+        assertEquals("全部", type.options[0].name)
+        // 未选择时默认高亮第一个选项：type 是「全部」，sort 是「人气」
+        assertEquals("", VideoHomeParser.effectiveSelection(type, emptyMap()))
+        assertEquals("hits", VideoHomeParser.effectiveSelection(sort, emptyMap()))
+        val cat = VideoHomeCategory(name = "电影", url = "/list")
+        // 选了「全部」(id 为空) 后改排序：type 仍为空，sort 用所选值
+        assertEquals(
+            "https://example.invalid/list?sort=time",
+            VideoHomeParser.buildFilterUrl("https://example.invalid", cat, filter, mapOf("type" to "", "sort" to "time")),
+        )
+        // 只选了类型：未选的 sort 使用第一个选项 hits
+        assertEquals(
+            "https://example.invalid/list?type=动作&sort=hits",
+            VideoHomeParser.buildFilterUrl("https://example.invalid", cat, filter, mapOf("type" to "动作")),
+        )
+        // 保存后再导入，「全部」仍在
+        val again = SiteSourceBundle.parseImportJson(SiteSourceBundle(version = 3, sources = listOf(source)).toJson().toString()).single()
+        assertEquals(listOf("", "动作"), again.filters.single().groups.first { it.paramKey == "type" }.options.map { it.id })
+    }
+
+    @Test fun homeRuleStringOptionsParse() {
+        val parsed = VideoHomeParser.parseFilters(JSONArray("""[{"key":"电影","url":"/c","filter":{"year":["2026",{"id":"","name":"全部"}]}}]"""))
+        val options = parsed.single().groups.single().options
+        assertEquals(listOf("2026", ""), options.map { it.id })
+        assertEquals(listOf("2026", "全部"), options.map { it.name })
+        assertNotNull(parsed.single() as VideoHomeFilterConfig?)
+    }
+
+    private val areaPool = """"filterPool": {"area": [{"id":"","name":"全部"}, "中国大陆", "日本", "美国", "印度", "德国"]}"""
+
+    private fun areaIds(filter: String): List<String> {
+        val source = SiteSourceBundle.parseImportJson(bundle(areaPool + """, "filters": [{"key":"电影","filter":{"area":""" + filter + "}}]").toString()).single()
+        return source.filters.single().groups.single().options.map { it.id }
+    }
+
+    private fun failure(extra: String): String =
+        runCatching { SiteSourceBundle.parseImportJson(bundle(extra).toString()) }.exceptionOrNull()?.message.orEmpty()
+
+    @Test fun subsetRefExcludeKeepsPoolOrder() {
+        assertEquals(listOf("", "中国大陆", "日本", "美国"), areaIds("""{"ref":"area","exclude":["印度","德国"]}"""))
+    }
+
+    @Test fun subsetRefPickKeepsPoolOrder() {
+        assertEquals(listOf("", "日本", "美国"), areaIds("""{"ref":"@area","pick":["美国","","日本"]}"""))
+    }
+
+    @Test fun subsetRefPickThenExcludeThenAdd() {
+        assertEquals(listOf("中国大陆", "日本", "港台", ""), areaIds("""{"ref":"area","pick":["日本","中国大陆","印度"],"exclude":["印度"],"add":["港台",{"id":"","name":"其他"}]}"""))
+        val source = SiteSourceBundle.parseImportJson(bundle(areaPool + """, "filters": [{"key":"电影","filter":{"area":{"ref":"area","pick":["日本"],"add":[{"id":"","name":"其他"}]}}}]""").toString()).single()
+        assertEquals(listOf("日本", "其他"), source.filters.single().groups.single().options.map { it.name })
+    }
+
+    @Test fun subsetRefOrderPlacesAddedOptionsBeforePoolOptions() {
+        assertEquals(listOf("", "日本", "中国大陆"), areaIds("""{"ref":"area","pick":["日本","中国大陆"],"add":[{"id":"","name":"推荐"}],"order":[{"add":0},"日本","中国大陆"]}"""))
+        assertEquals(listOf("美国", "", "日本"), areaIds("""{"ref":"area","pick":["日本","美国"],"add":[{"id":"","name":"推荐"}],"order":["美国",{"add":0}]}"""))
+        // 没有 order 时保持原规则：池内顺序 + 追加项在最后
+        assertEquals(listOf("中国大陆", "日本", ""), areaIds("""{"ref":"area","pick":["日本","中国大陆"],"add":[{"id":"","name":"推荐"}]}"""))
+    }
+
+    @Test fun subsetRefErrorsArePathScoped() {
+        val missing = failure(areaPool + """, "filters": [{"key":"电影","filter":{"area":{"ref":"missing","pick":["日本"]}}}]""")
+        assertTrue(missing, missing.contains("sources[0].filters[0].filter.area.ref：找不到筛选池定义：missing"))
+        val noRef = failure(areaPool + """, "filters": [{"key":"电影","filter":{"area":{"pick":["日本"]}}}]""")
+        assertTrue(noRef, noRef.contains("sources[0].filters[0].filter.area.ref"))
+        val badPick = failure(areaPool + """, "filters": [{"key":"电影","filter":{"area":{"ref":"area","pick":"日本"}}}]""")
+        assertTrue(badPick, badPick.contains("sources[0].filters[0].filter.area.pick：应为字符串数组"))
+        val badItem = failure(areaPool + """, "filters": [{"key":"电影","filter":{"area":{"ref":"area","exclude":[true]}}}]""")
+        assertTrue(badItem, badItem.contains("sources[0].filters[0].filter.area.exclude[0]：应为字符串"))
+        val unknown = failure(areaPool + """, "filters": [{"key":"电影","filter":{"area":{"ref":"area","only":["日本"]}}}]""")
+        assertTrue(unknown, unknown.contains("sources[0].filters[0].filter.area.only：未知配置项"))
     }
 }

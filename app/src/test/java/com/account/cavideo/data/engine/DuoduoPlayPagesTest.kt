@@ -2,6 +2,7 @@ package com.account.cavideo.data.engine
 
 import com.account.cavideo.data.model.DetailExtraRequest
 import com.account.cavideo.data.model.JsonParseConfig
+import com.account.cavideo.data.model.JsonParseNode
 import com.account.cavideo.data.model.SiteSource
 import com.account.cavideo.data.model.VideoItem
 import org.junit.Assert.assertEquals
@@ -15,8 +16,11 @@ class DuoduoPlayPagesTest {
     private val duoduo = SiteSource(id = "duoduo", name = "多多影视", baseUrl = "https://sffuserewedrwerwerwe.top")
     private val detailUrl = "https://sffuserewedrwerwerwe.top/api.php/web/vod/get_detail?vod_id=171184"
     private val config = JsonParseConfig(
-        list = "data",
-        fields = mapOf("id" to "vod_id", "name" to "vod_name", "playFrom" to "vod_play_from", "playUrl" to "vod_play_url"),
+        tree = JsonParseNode(
+            path = "data",
+            multiple = false,
+            fields = mapOf("id" to "vod_id", "name" to "vod_name", "playFrom" to "vod_play_from", "playUrl" to "vod_play_url"),
+        ),
     )
     private val extra = DetailExtraRequest(list = "data", sourceName = "site_name", playUrl = "vod_play_url", playFrom = "vod_play_from")
 

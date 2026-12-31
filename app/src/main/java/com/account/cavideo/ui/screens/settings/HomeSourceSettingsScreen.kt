@@ -108,7 +108,7 @@ fun HomeSourceSettingsScreen(
             EmptyStateCard(
                 icon = Icons.Rounded.Public,
                 title = "暂无可用的首页站点源",
-                subtitle = "请先在「我的 → 站点源管理」中导入 WorkBench 导出的 Site Source v2 JSON，或新增一个 MacCMS / JSON 站点源。",
+                subtitle = "请先在「我的 → 站点源管理」中导入 WorkBench 导出的 Site Source v3 JSON，或新增一个 MacCMS / JSON 站点源。",
             )
             return@Column
         }

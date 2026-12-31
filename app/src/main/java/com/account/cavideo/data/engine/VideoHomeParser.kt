@@ -85,6 +85,7 @@ object VideoHomeParser {
         selectedFilters: Map<String, String>,
         page: Int = 1,
     ): String {
+        val selectedFilters = withDefaultSelections(filterConfig, selectedFilters)
         val hasSelection = selectedFilters.values.any { it.isNotBlank() }
         val template = filterConfig?.urlTemplate?.trim().orEmpty()
         val defaultRaw = filterConfig?.defaultUrl?.trim()?.ifBlank { category.url.trim() } ?: category.url.trim()
@@ -191,12 +192,48 @@ object VideoHomeParser {
     }
 
     private fun parseFilterOptions(raw: Any?): List<VideoHomeFilterOption> {
-        return asMapList(raw).mapNotNull { item ->
-            val name = str(item["name"]).ifBlank { str(item["label"]) }
-            if (name.isBlank()) return@mapNotNull null
-            VideoHomeFilterOption(id = str(item["id"]), name = name)
+        val items: List<*> = when (raw) {
+            is List<*> -> raw
+            is JSONArray -> jsonArrayToList(raw)
+            else -> return emptyList()
+        }
+        return items.mapNotNull { item ->
+            when (item) {
+                // 字符串简写："2026" 表示 id 与 name 都是 "2026"
+                is String, is Number -> str(item).takeIf { it.isNotBlank() }?.let { VideoHomeFilterOption(id = it, name = it) }
+                else -> {
+                    val map = asMap(item) ?: return@mapNotNull null
+                    val id = str(map["id"])
+                    val name = str(map["name"]).ifBlank { str(map["label"]) }.ifBlank { id }
+                    // 允许 { "id": "", "name": "全部" }
+                    if (id.isBlank() && name.isBlank()) null else VideoHomeFilterOption(id = id, name = name)
+                }
+            }
         }
     }
+
+    /**
+     * 未选择的维度按该维度第一个选项处理：排序等没有「全部」的维度默认选中第一项；
+     * 需要「全部」的维度由配置把 { "id": "", "name": "全部" } 放在第一项。
+     */
+    fun withDefaultSelections(
+        filterConfig: VideoHomeFilterConfig?,
+        selectedFilters: Map<String, String>,
+    ): Map<String, String> {
+        val groups = filterConfig?.groups ?: return selectedFilters
+        // 完全没有选择时沿用分类的 default 地址
+        if (groups.isEmpty() || selectedFilters.isEmpty()) return selectedFilters
+        val out = LinkedHashMap(selectedFilters)
+        groups.forEach { group ->
+            if (group.paramKey !in out) group.options.firstOrNull()?.let { out[group.paramKey] = it.id }
+        }
+        return out
+    }
+
+    /** 当前维度应高亮的选项 id：已选择时用所选值（包括空字符串），未选择时用第一个选项 */
+    fun effectiveSelection(group: VideoHomeFilterGroup, selectedFilters: Map<String, String>): String =
+        if (selectedFilters.containsKey(group.paramKey)) selectedFilters[group.paramKey].orEmpty()
+        else group.options.firstOrNull()?.id.orEmpty()
 
     private fun isFirstItemFull(item: Map<String, Any?>?): Boolean {
         if (item == null) return false

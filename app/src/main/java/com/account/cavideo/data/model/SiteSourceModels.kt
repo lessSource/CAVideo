@@ -31,24 +31,63 @@ enum class SiteParseType(val key: String, val label: String) {
     }
 }
 
+data class JsonParseNode(
+    val path: String = "",
+    val multiple: Boolean? = null,
+    val attachKey: String = "",
+    val fields: Map<String, String> = emptyMap(),
+    val children: List<JsonParseNode> = emptyList(),
+) {
+    fun hasRule(): Boolean =
+        path.isNotBlank() || fields.isNotEmpty() || children.any { it.hasRule() }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        if (path.isNotBlank()) put("path", path)
+        if (multiple != null) put("multiple", multiple)
+        if (attachKey.isNotBlank()) put("attachKey", attachKey)
+        if (fields.isNotEmpty()) put("fields", JSONObject(fields))
+        if (children.isNotEmpty()) {
+            put("children", JSONArray().apply { children.forEach { put(it.toJson()) } })
+        }
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): JsonParseNode? {
+            if (obj == null) return null
+            val path = obj.optString("path", "").trim()
+            val multiple: Boolean? = if (obj.has("multiple") && !obj.isNull("multiple")) obj.optBoolean("multiple") else null
+            val attachKey = obj.optString("attachKey", "").trim()
+            val fieldsObj = obj.optJSONObject("fields")
+            val fields = linkedMapOf<String, String>()
+            if (fieldsObj != null) {
+                val keys = fieldsObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = fieldsObj.optString(k, "").trim()
+                    if (k.isNotBlank() && v.isNotBlank()) fields[k.trim()] = v
+                }
+            }
+            val childrenArr = obj.optJSONArray("children")
+            val children = buildList {
+                if (childrenArr != null) {
+                    for (i in 0 until childrenArr.length()) {
+                        fromJson(childrenArr.optJSONObject(i))?.let { add(it) }
+                    }
+                }
+            }
+            val node = JsonParseNode(path = path, multiple = multiple, attachKey = attachKey, fields = fields, children = children)
+            return if (node.hasRule() || multiple != null || attachKey.isNotBlank()) node else null
+        }
+    }
+}
+
 data class JsonParseConfig(
-    val list: String = "list",
-    val categories: String = "class",
-    val categoryName: String = "type_name",
-    val categoryId: String = "type_id",
-    /** 分类对象里作品数组的字段名。空则依次尝试 videos、works、list */
-    val categoryWorks: String = "",
-    /** CAVideo 字段 → 接口字段路径；以 ":=" 开头的值是固定值（如 ":=国产"） */
-    val fields: Map<String, String> = defaultFields(),
+    /** V3 统一 JSON 节点树 */
+    val tree: JsonParseNode? = null,
     val detailUrlTemplate: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
-        if (list.isNotBlank()) put("list", list)
-        if (categories.isNotBlank()) put("categories", categories)
-        if (categoryName.isNotBlank()) put("categoryName", categoryName)
-        if (categoryId.isNotBlank()) put("categoryId", categoryId)
-        if (categoryWorks.isNotBlank()) put("categoryWorks", categoryWorks)
-        if (fields.isNotEmpty()) put("fields", JSONObject(fields))
+        if (tree != null && tree.hasRule()) put("tree", tree.toJson())
         if (detailUrlTemplate.isNotBlank()) put("detailUrlTemplate", detailUrlTemplate)
     }
 
@@ -64,25 +103,25 @@ data class JsonParseConfig(
             "date" to "vod_time",
         )
 
-        fun fromJson(obj: JSONObject?): JsonParseConfig {
-            if (obj == null) return JsonParseConfig()
-            val fieldsObj = obj.optJSONObject("fields")
-            val fields = linkedMapOf<String, String>()
-            if (fieldsObj != null) {
-                val keys = fieldsObj.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    val v = fieldsObj.optString(k, "").trim()
-                    if (k.isNotBlank() && v.isNotBlank()) fields[k] = v
+        fun preset(listPath: String = "list", categoriesPath: String = "class", detailUrlTemplate: String = ""): JsonParseConfig {
+            val cleanList = listPath.trim().ifBlank { "list" }
+            val cleanCats = categoriesPath.trim()
+            val children = buildList {
+                add(JsonParseNode(attachKey = "hot", path = cleanList, multiple = true, fields = defaultFields()))
+                if (cleanCats.isNotBlank()) {
+                    add(JsonParseNode(attachKey = "categories", path = cleanCats, multiple = true, fields = linkedMapOf("name" to "type_name", "id" to "type_id")))
                 }
             }
             return JsonParseConfig(
-                list = obj.optString("list", "list").trim(),
-                categories = obj.optString("categories", "class").trim(),
-                categoryName = obj.optString("categoryName", "type_name").trim(),
-                categoryId = obj.optString("categoryId", "type_id").trim(),
-                categoryWorks = obj.optString("categoryWorks", "").trim(),
-                fields = fields.ifEmpty { defaultFields() },
+                tree = JsonParseNode(path = "$", multiple = false, children = children),
+                detailUrlTemplate = detailUrlTemplate.trim(),
+            )
+        }
+
+        fun fromJson(obj: JSONObject?): JsonParseConfig {
+            if (obj == null) return JsonParseConfig()
+            return JsonParseConfig(
+                tree = JsonParseNode.fromJson(obj.optJSONObject("tree")),
                 detailUrlTemplate = obj.optString("detailUrlTemplate", "").trim(),
             )
         }
@@ -490,12 +529,12 @@ data class SiteSource(
         else -> hasEndpoint(SiteEndpointType.SEARCH)
     }
 
-    /** 当前目标在本站点不可用时，按 搜索 → 分类 → 第一个独立列表 选择 */
+    /** 当前目标在本站点不可用时，按 搜索 → 第一个独立列表 → 分类 选择 */
     fun preferredListTarget(current: String): String = when {
         isListTargetAvailable(current) -> current
         hasEndpoint(SiteEndpointType.SEARCH) -> "search"
-        hasEndpoint(SiteEndpointType.CATEGORY) || hasEndpoint(SiteEndpointType.HOME) -> "category"
         lists.isNotEmpty() -> "list:" + lists.first().key
+        hasEndpoint(SiteEndpointType.CATEGORY) || hasEndpoint(SiteEndpointType.HOME) -> "category"
         else -> current
     }
 
@@ -712,26 +751,32 @@ data class SiteSource(
 }
 
 data class SiteSourceBundle(
-    val version: Int = 2,
+    val version: Int = 3,
     val rules: List<SharedParseRule> = emptyList(),
     val sources: List<SiteSource> = emptyList(),
 ) {
     fun toJson(embedParse: Boolean = false): JSONObject {
+        require(version == 3) { "仅支持站点源 v3 格式（version: 3）" }
         val shared = rules.associateByTo(linkedMapOf()) { it.key }
         val seenKeys = sources.flatMap { it.referencedRuleKeys() }.toSet() + shared.keys
         val encoded = JSONArray()
         for (source in sources) {
-            fun localKey(key: String, parse: SiteParse, label: String): String {
-                if (key.isBlank()) return key
-                var candidate = key
-                if (shared[candidate]?.parse?.let { it != parse } == true) {
-                    val base = "${source.id}-$key"
-                    candidate = base
-                    var suffix = 2
-                    while ((candidate in seenKeys && shared[candidate]?.parse != parse) || shared[candidate]?.parse?.let { it != parse } == true) candidate = "$base-${suffix++}"
+            fun localKey(key: String, parse: SiteParse, fallback: String): String {
+                val base = key.trim().ifBlank {
+                    val slug = fallback.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_").ifBlank { "rule" }
+                    "${source.id}_$slug"
                 }
-                if (candidate !in shared) shared[candidate] = SharedParseRule(candidate, label, parse)
-                return candidate
+                val existing = shared[base]
+                if (existing == null) {
+                    shared[base] = SharedParseRule(key = base, name = fallback.ifBlank { base }, parse = parse)
+                    return base
+                }
+                if (existing.parse == parse) return base
+                var n = 2
+                while (shared.containsKey("${base}_$n") || seenKeys.contains("${base}_$n")) n++
+                val unique = "${base}_$n"
+                shared[unique] = SharedParseRule(key = unique, name = fallback.ifBlank { unique }, parse = parse)
+                return unique
             }
             val prepared = source.copy(
                 endpoints = source.endpoints.mapValues { (type, e) -> e.copy(ruleKey = localKey(e.ruleKey, e.parse, type.label)) },
@@ -739,56 +784,26 @@ data class SiteSourceBundle(
             )
             encoded.put(prepared.toJson(embedParse))
         }
-        val flat = JSONObject().put("version", 2).put("sources", encoded)
-        if (shared.isNotEmpty()) flat.put("rules", JSONArray(shared.values.map { it.toJson() }))
-        require(version == 2 || version == 3) { "不支持的站点源版本：$version" }
-        if (version == 3) return SiteSourceV3.encode(flat)
-        fun newModes(tree: ParseTree?): Boolean = tree != null && (tree.fields.values.any { it.selectorMode != "firstNonEmpty" } || tree.childrens.any { newModes(it) })
-        require(sources.none { s -> s.endpoints.values.any { newModes(it.parse.rule) } || s.lists.any { newModes(it.parse.rule) } } && shared.values.none { newModes(it.parse.rule) }) { "配置包含 v3 选择模式，请导出 v3" }
-        return flat
+        val flat = JSONObject().put("version", 3).put("sources", encoded)
+        flat.put("rules", JSONArray(shared.values.map { it.toJson() }))
+        return SiteSourceV3.encode(flat)
     }
 
     companion object {
         fun parseImportJson(rawJson: String): List<SiteSource> {
-            val text = rawJson.trim().removePrefix("﻿")
+            val text = rawJson.trim().removePrefix("\uFEFF")
             require(text.isNotEmpty()) { "JSON 内容为空" }
-            return when {
-                text.startsWith("[") -> {
-                    val arr = JSONArray(text)
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            arr.optJSONObject(i)?.let { add(SiteSource.fromJson(it)) }
-                        }
-                    }
+            require(text.startsWith("{")) { "不是有效的站点源 v3 JSON 对象" }
+            val input = JSONObject(text)
+            require(input.optInt("version", 0) == 3) { "仅支持站点源 v3 格式（version: 3）" }
+            val root = SiteSourceV3.decode(input)
+            val rules = parseSharedRules(root.optJSONArray("rules"))
+            val arr = root.optJSONArray("sources")
+                ?: throw IllegalArgumentException("不是有效的站点源 v3 JSON（缺少 sources）")
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(SiteSource.fromJson(it, rules)) }
                 }
-
-                text.startsWith("{") -> {
-                    val input = JSONObject(text)
-                    val root = if (input.optInt("version", 0) == 3) SiteSourceV3.decode(input) else input
-                    val version = root.optInt("version", 0)
-                    val rules = parseSharedRules(root.optJSONArray("rules"))
-                    val arr = root.optJSONArray("sources")
-                    when {
-                        arr != null -> {
-                            require(version == 0 || version == 2) { "仅支持站点源 v2 格式（version: 2）" }
-                            buildList {
-                                for (i in 0 until arr.length()) {
-                                    arr.optJSONObject(i)
-                                        ?.let { add(SiteSource.fromJson(it, rules)) }
-                                }
-                            }
-                        }
-
-                        root.has("endpoints") || root.has("lists") -> {
-                            require(version == 0 || version == 2) { "仅支持站点源 v2 格式（version: 2）" }
-                            listOf(SiteSource.fromJson(root, rules))
-                        }
-
-                        else -> throw IllegalArgumentException("不是有效的站点源 v2 JSON（缺少 sources 或 endpoints）")
-                    }
-                }
-
-                else -> throw IllegalArgumentException("不是有效的 JSON 格式")
             }.also {
                 require(it.isNotEmpty()) { "未解析到任何站点源" }
             }
@@ -832,12 +847,17 @@ private fun parseFilterOptions(arr: JSONArray?): List<VideoHomeFilterOption> {
                 is JSONObject -> {
                     val id = item.optString("id", "").trim()
                     val name = item.optString("name", "").trim().ifBlank { id }
-                    if (id.isNotBlank()) add(VideoHomeFilterOption(id = id, name = name))
+                    if (id.isNotBlank() || name.isNotBlank()) add(VideoHomeFilterOption(id = id, name = name))
                 }
 
                 is String -> {
                     val id = item.trim()
                     if (id.isNotBlank()) add(VideoHomeFilterOption(id = id, name = id))
+                }
+
+                is Number -> {
+                    val id = item.toString()
+                    add(VideoHomeFilterOption(id = id, name = id))
                 }
             }
         }

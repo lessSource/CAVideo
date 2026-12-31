@@ -247,14 +247,14 @@ fun SearchScreen(
                 if (showFilters && endpoint != null) {
                     listFilters.forEach { filter ->
                         val homeCategory = filter.key == MainViewModel.HOME_CATEGORY_KEY
-                        val current = searchState.selectedFilters[filter.key].orEmpty()
+                        // 只显示配置里的选项，不再自动加「全部」；未选择时默认高亮第一个选项
+                        val picked = searchState.selectedFilters[filter.key]
+                        val current = if (homeCategory) {
+                            picked?.takeIf { it.isNotBlank() } ?: searchState.categoryName
+                        } else picked ?: filter.options.firstOrNull()?.id.orEmpty()
                         LabeledRow(filter.name.ifBlank { "筛选" }) {
                             ChipRow(
-                                options = if (homeCategory) {
-                                    filter.options.map { it.id to it.name }
-                                } else {
-                                    listOf("" to "全部") + filter.options.map { it.id to it.name }
-                                },
+                                options = filter.options.map { it.id to it.name },
                                 selected = if (homeCategory) {
                                     current.ifBlank { searchState.categoryName }.let { picked ->
                                         if (filter.options.any { it.id == picked }) picked else filter.options.firstOrNull()?.id.orEmpty()

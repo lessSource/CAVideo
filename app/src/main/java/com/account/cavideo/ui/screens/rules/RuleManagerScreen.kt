@@ -177,7 +177,7 @@ fun RuleManagerScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text("站点源管理", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    "Site Source v2 / v3 · HTML / JSON / MacCMS",
+                    "Site Source v3 · HTML / JSON / MacCMS",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -203,16 +203,6 @@ fun RuleManagerScreen(
                         onClick = {
                             showMenu = false
                             copyToClipboard("site-sources-v3", viewModel.exportAllSourcesJson())
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("导出兼容 v2 JSON") }, enabled = sources.isNotEmpty(),
-                        onClick = {
-                            showMenu = false
-                            viewModel.exportCompatibleSourcesJson().fold(
-                                onSuccess = { exportPreview = ExportPreview("兼容旧版 CAVideo", "site-sources-v2.json", it) },
-                                onFailure = { viewModel.showToast(it.message ?: "不能无损导出 v2") },
-                            )
                         },
                     )
                     if (sources.isNotEmpty()) {
@@ -252,7 +242,7 @@ fun RuleManagerScreen(
             EmptyStateCard(
                 icon = Icons.Rounded.Public,
                 title = "还没有站点源",
-                subtitle = "支持从文件导入 WorkBench 导出的 Site Source v2 JSON，或通过电脑上传。",
+                subtitle = "支持从文件导入 WorkBench 导出的 Site Source v3 JSON，或通过电脑上传。",
                 primaryActionLabel = "文件导入",
                 onPrimaryAction = { filePicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
                 secondaryActionLabel = "电脑上传",

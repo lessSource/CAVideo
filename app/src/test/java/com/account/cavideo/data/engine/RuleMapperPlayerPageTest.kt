@@ -25,8 +25,8 @@ class RuleMapperPlayerPageTest {
         "url" to "/yun/278588-1-1.html",
         "nextUrl" to "/yun/278588-5-3.html",
         "preUrl" to "/yun/278588-5-1.html",
-        "source" to listOf(
-            mapOf("name" to "红牛云播", "episode" to listOf(mapOf("name" to "", "url" to "/yun/278588-5-1.html"))),
+        "sources" to listOf(
+            mapOf("name" to "红牛云播", "episodes" to listOf(mapOf("name" to "", "url" to "/yun/278588-5-1.html"))),
         ),
     )
 
@@ -61,16 +61,16 @@ class RuleMapperPlayerPageTest {
     @Test
     fun blankEpisodeNamesGetFallbackTitles() {
         val record = sampleRecord() + mapOf(
-            "source" to listOf(
+            "sources" to listOf(
                 mapOf(
                     "name" to "红牛云播",
-                    "episode" to listOf(
+                    "episodes" to listOf(
                         mapOf("name" to "", "url" to "/yun/278588-5-1.html"),
                         mapOf("name" to "  ", "url" to "/yun/278588-5-2.html"),
                         mapOf("name" to "第03集", "url" to "/yun/278588-5-3.html"),
                     ),
                 ),
-                mapOf("name" to "", "episode" to listOf(mapOf("name" to "", "url" to "/yun/278588-4-1.html"))),
+                mapOf("name" to "", "episodes" to listOf(mapOf("name" to "", "url" to "/yun/278588-4-1.html"))),
             ),
         )
         val info = RuleMapper.mapRecordToPlayerPage(record, pageUrl)
@@ -85,7 +85,7 @@ class RuleMapperPlayerPageTest {
 
     @Test
     fun keepsNextAndPreviousWhenSourceMissing() {
-        val record = sampleRecord() - "source"
+        val record = sampleRecord() - "sources"
         val info = RuleMapper.mapRecordToPlayerPage(record, pageUrl)
         assertTrue(info.sources.isEmpty())
         assertEquals("https://www.dakays.com/yun/278588-5-3.html", info.nextUrl)
